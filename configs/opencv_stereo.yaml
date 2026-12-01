@@ -67,3 +67,19 @@ intrinsic_calibration:
     calibration: calibration
     metrics: metrics/stage03
     figures: figures/stage03
+
+lens_distortion:
+  models:  # Constraint flags come from the model name. Values are initial [k1, k2, p1, p2, k3].
+    pinhole: [0, 0, 0, 0, 0]
+    radial: [0, 0, 0, 0, 0]
+    brown_conrady: [0, 0, 0, 0, 0]
+  validation_rms_tolerance_px: 0.01
+  alpha_values: [0.0, 0.5, 1.0]
+  output_size: null  # Inherit original (width, height), or specify [width, height].
+  map_representation: float32
+  interpolation: linear
+  outputs:  # Relative to output_dir
+    calibration: calibration/stage04
+    maps: calibration/stage04/maps
+    metrics: metrics/stage04
+    figures: figures/stage04

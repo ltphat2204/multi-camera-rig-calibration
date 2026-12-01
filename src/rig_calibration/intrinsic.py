@@ -10,8 +10,12 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from .board_detection import generate_object_points
+from .distortion import (
+    DISTORTION_ORDER, MODEL_COEFFICIENTS, get_distortion_model_flags,
+    validate_camera_matrix, validate_distortion_coefficients,
+)
 
-DISTORTION_ORDER = ("k1", "k2", "p1", "p2", "k3")
+SOLVER_FLAGS = cv2.CALIB_USE_LU | cv2.CALIB_USE_QR
 PARAMETER_ORDER = ("fx", "fy", "cx", "cy", *DISTORTION_ORDER)
 DEFAULT_CRITERIA = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 100, 1e-12)
 FloatArray = NDArray[np.float64]
@@ -87,6 +91,9 @@ class IntrinsicCalibration(PoseEvaluation):
     board: BoardGeometry
     opencv_rms: float
     metadata: dict
+    distortion_model: str = "brown_conrady"
+    free_coefficients: tuple[str, ...] = DISTORTION_ORDER
+    fixed_coefficients: tuple[str, ...] = ()
 
 
 def prepare_calibration_observations(
@@ -150,10 +157,8 @@ def load_stage02_views(
 
 
 def _validate_model(K: FloatArray, D: FloatArray) -> None:
-    if (K.shape != (3, 3) or D.shape != (5,) or not np.isfinite(K).all()
-            or not np.isfinite(D).all() or K[0, 0] <= 0 or K[1, 1] <= 0
-            or not np.array_equal(K[2], [0, 0, 1]) or K[0, 1] != 0 or K[1, 0] != 0):
-        raise ValueError("expected finite zero-skew pinhole parameters with positive focal lengths")
+    validate_camera_matrix(K)
+    validate_distortion_coefficients(D)
 
 
 def compute_reprojection_errors(
@@ -191,17 +196,31 @@ def compute_reprojection_errors(
 def calibrate_intrinsics(
     views: Iterable[CalibrationView], board: BoardGeometry, *, flags: int = 0,
     criteria: tuple[int, int, float] = DEFAULT_CRITERIA, metadata: Mapping | None = None,
+    distortion_model: str = "brown_conrady", initial_distortion: ArrayLike | None = None,
 ) -> IntrinsicCalibration:
-    """Fit K, five distortion coefficients, and board poses from at least three views."""
+    """Fit K, free distortion coefficients, and board poses from three or more views."""
     views = prepare_calibration_observations(views, board, min_views=3)
-    if flags & ~(cv2.CALIB_USE_LU | cv2.CALIB_USE_QR):
-        raise ValueError("only solver flags are supported for the jointly estimated five-coefficient model")
+    model_flags = get_distortion_model_flags(distortion_model)
+    if flags & ~(SOLVER_FLAGS | model_flags):
+        raise ValueError("only solver flags and the selected model constraints are supported")
+    flags |= model_flags
+    initial_D = validate_distortion_coefficients(
+        np.zeros(5) if initial_distortion is None else initial_distortion,
+        model=distortion_model,
+    ).copy()
     size = views[0].image_size
+    objects = [view.object_points for view in views]
+    images = [view.image_points for view in views]
+    initial_K = None
+    if np.any(initial_D):
+        initial_K = cv2.initCameraMatrix2D(objects, images, size, aspectRatio=0)
+        flags |= cv2.CALIB_USE_INTRINSIC_GUESS
     rms, K, D, rotations, translations, std_i, std_e, per_view = cv2.calibrateCameraExtended(
-        [view.object_points for view in views], [view.image_points for view in views],
-        size, None, None, flags=flags, criteria=criteria,
+        objects, images, size, initial_K, initial_D, flags=flags, criteria=criteria,
     )
-    D = D.ravel()
+    D = validate_distortion_coefficients(D, model=distortion_model)
+    free = MODEL_COEFFICIENTS[distortion_model]
+    fixed = tuple(name for name in DISTORTION_ORDER if name not in free)
     rvecs, tvecs = np.asarray(rotations).reshape(-1, 3), np.asarray(translations).reshape(-1, 3)
     if not np.isfinite(rvecs).all() or not np.isfinite(tvecs).all():
         raise ValueError("OpenCV returned non-finite board poses")
@@ -217,6 +236,7 @@ def calibrate_intrinsics(
         tuple(view.capture_id for view in views), rvecs, tvecs, errors, views[0].camera_id,
         size, "pinhole", K, D, DISTORTION_ORDER, intrinsic_std, extrinsic_std, flags,
         criteria, board, float(rms), {**(metadata or {}), "opencv_version": cv2.__version__},
+        distortion_model, free, fixed,
     )
 
 
@@ -273,6 +293,14 @@ def load_intrinsic_calibration(path: str | Path) -> IntrinsicCalibration:
     _validate_model(record["K"], record["D"])
     if record["camera_model"] != "pinhole" or record["distortion_order"] != DISTORTION_ORDER:
         raise ValueError("unsupported camera model or distortion order")
+    model = record.get("distortion_model", "brown_conrady")
+    validate_distortion_coefficients(record["D"], model=model)
+    free = MODEL_COEFFICIENTS[model]
+    fixed = tuple(name for name in DISTORTION_ORDER if name not in free)
+    for key, names in (("free_coefficients", free), ("fixed_coefficients", fixed)):
+        if tuple(record.get(key, names)) != names:
+            raise ValueError(f"invalid {key} for {model}")
+        record[key] = names
     record["board"] = BoardGeometry(**record["board"])
     errors = record["errors"]
     errors["per_view_rms"] = tuple(errors["per_view_rms"])

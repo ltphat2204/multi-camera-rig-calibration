@@ -12,7 +12,7 @@ Temporal synchronization and joint bundle adjustment are advanced extensions rat
 
 ## Pipeline Status
 
-Stages 00–03 are complete. Stages 04–10 are planned.
+Stages 00–04 are complete. Stages 05–10 are planned.
 
 | Stage | Description |
 |---|---|
@@ -28,7 +28,7 @@ Stages 00–03 are complete. Stages 04–10 are planned.
 | 09 | Temporal Synchronization — Extension |
 | 10 | Joint Bundle Adjustment — Extension |
 
-The single-camera calibration milestone is complete. The next milestone is a validated and integrated stereo calibration baseline.
+Single-camera calibration and lens correction are complete. Stage 05 will estimate the stereo extrinsics.
 
 ## Dataset
 
@@ -55,12 +55,29 @@ Stage 03 calibrates the two 640 × 480 cameras independently with OpenCV's plana
 
 Each fit uses nine views. For each of the two held-out validation views, `solvePnP` estimates a board pose with the fitted intrinsics and distortion fixed. The same validation corners estimate the pose and score reprojection, so these RMS values provide a preliminary check on new board poses. The test split remains reserved.
 
-Stages 04 and 05 can load the two baseline files with `rig_calibration.intrinsic.load_intrinsic_calibration`:
+Load the two Stage 03 baseline files with `rig_calibration.intrinsic.load_intrinsic_calibration`:
 
 - `outputs/calibration/left/baseline/intrinsics.json`
 - `outputs/calibration/right/baseline/intrinsics.json`
 
 The files contain intrinsics, distortion, per-capture board poses in square units, local uncertainty estimates, fit and validation metrics, and provenance. Experimental calibrations are saved separately under `outputs/calibration/`. The real-data and synthetic experiment tables are under `outputs/metrics/stage03/`, and the figures are under `outputs/figures/stage03/`.
+
+## Lens Distortion and Correction
+
+Stage 04 refits each camera with three configurations: pinhole with no distortion, radial with k1 and k2, and Brown–Conrady with k1, k2, p1, p2, and k3. All candidates reuse the same nine fit and two validation views per camera. Model selection uses validation reprojection RMS with fixed intrinsics, with the Stage 03 subsets used to check fit sensitivity.
+
+| Camera | Pinhole validation RMS (px) | Radial validation RMS (px) | Brown–Conrady validation RMS (px) | Selected model |
+|---|---:|---:|---:|---|
+| Left (0) | 1.7203 | 0.2092 | 0.1885 | Brown–Conrady |
+| Right (1) | 1.9005 | 0.1839 | 0.1969 | Radial |
+
+Brown–Conrady gave the left camera lower validation RMS on the full fit and at the median of the seven Stage 03 subsets. The extra coefficients varied across subsets. For the right camera, radial gave lower validation RMS and less variation across subsets. The two validation views cover few outer-image corners, so boundary accuracy remains uncertain. The final test split remains reserved.
+
+Stage 04 writes these generated artifacts:
+
+- `outputs/calibration/stage04/{left,right}/intrinsics.json` contains the selected original-image K and D, the coefficient order, metrics, and provenance. Use these files with the raw classic-detector pixels from `data/processed/opencv_stereo/stage02_observations.npz` for Stage 05.
+- `outputs/calibration/stage04/maps/{left,right}/` contains uncropped 640 × 480 monocular maps for alpha 0, 0.5, and 1. Each NPZ records the original K and D, the corrected K, valid ROI, and crop offset. Use the corrected K for pixel points displayed on the corrected image.
+- `outputs/metrics/stage04/` and `outputs/figures/stage04/` hold the model comparison, spatial residuals, alpha comparison, and subset stability results.
 
 ## Project Structure
 
@@ -86,12 +103,14 @@ multi-camera-rig-calibration/
 │   ├── board_detection.py
 │   ├── camera_model.py
 │   ├── dataset.py
+│   ├── distortion.py
 │   ├── intrinsic.py
 │   └── visualization.py
 ├── tests/
 │   ├── test_board_detection.py
 │   ├── test_camera_model.py
 │   ├── test_dataset.py
+│   ├── test_distortion.py
 │   └── test_intrinsic.py
 ├── .gitignore
 ├── pyproject.toml
@@ -99,7 +118,7 @@ multi-camera-rig-calibration/
 └── uv.lock
 ```
 
-- `src/rig_calibration/`: reusable dataset, projection, detection, calibration, and plotting code.
+- `src/rig_calibration/`: reusable dataset, projection, detection, calibration, undistortion, and plotting code.
 - `notebooks/`: research, experiments, visualization, and analysis.
 - `configs/`: dataset and experiment configuration.
 - `data/`: local datasets.
@@ -128,6 +147,6 @@ Launch JupyterLab with the project environment:
 uv run jupyter lab
 ```
 
-Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–03 in order to generate the manifest, checkerboard observations, calibration results, and experiments. If the Stage 00 artifacts and Stage 02 observations already exist, run just the Stage 03 cells from a clean kernel.
+Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–04 in order. If the Stage 00 artifacts, Stage 02 observations, and Stage 03 subset calibration JSONs already exist, run the Stage 04 cells from a clean kernel to regenerate the model comparison and maps.
 
 Raw and generated data, notebook checkpoints, and the virtual environment are ignored by Git.
