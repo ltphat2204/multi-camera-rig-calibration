@@ -1,5 +1,6 @@
 """Stateless checkerboard overlays and experiment figures."""
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -8,6 +9,9 @@ from matplotlib.figure import Figure
 from numpy.typing import NDArray
 
 from .board_detection import Detection, Pattern, Points, StereoObservation
+
+if TYPE_CHECKING:
+    from .intrinsic import IntrinsicCalibration, PoseEvaluation
 
 Image = NDArray[np.uint8]
 
@@ -69,4 +73,75 @@ def show_stereo_correspondences(left_image: Image, right_image: Image,
         ax.imshow(cv2.cvtColor(overlay, cv2.COLOR_BGR2RGB))
         ax.set_title(f"Capture {pair.capture_id} · Camera {observation.camera_id}")
         ax.axis("off")
+    return fig
+
+
+def plot_reprojection_overlay(image: Image, observed: Points, residuals: Points) -> Figure:
+    """Plot observed pixels and projections reconstructed from observed minus residual."""
+    xy = observed.reshape(-1, 2)
+    projected = xy - residuals.reshape(-1, 2)
+    fig, ax = plt.subplots(layout="constrained")
+    ax.imshow(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+    ax.scatter(*xy.T, s=22, facecolors="none", edgecolors="cyan", label="Observed")
+    ax.scatter(*projected.T, s=9, marker="+", color="yellow", label="Projected")
+    ax.set(xlabel="x (px)", ylabel="y (px)")
+    ax.legend()
+    return fig
+
+
+def plot_per_view_rms(results: dict[str, "PoseEvaluation"]) -> Figure:
+    """Compare capture-level RMS across named groups such as fit and validation."""
+    fig, ax = plt.subplots(layout="constrained")
+    for label, result in results.items():
+        ax.bar(result.capture_ids, result.errors.per_view_rms, label=label)
+    ax.set(xlabel="Capture ID", ylabel="Reprojection RMS (px)")
+    ax.legend()
+    return fig
+
+
+def plot_reprojection_vectors(
+    observed: Points, residuals: Points, image_size: tuple[int, int], *, magnification: float = 20,
+) -> Figure:
+    """Draw projected-to-observed vectors with display-only magnification."""
+    delta = residuals.reshape(-1, 2)
+    projected = observed.reshape(-1, 2) - delta
+    width, height = image_size
+    fig, ax = plt.subplots(layout="constrained")
+    ax.quiver(*projected.T, *(magnification * delta).T, angles="xy", scale_units="xy", scale=1)
+    ax.set(xlim=(0, width), ylim=(height, 0), aspect="equal", xlabel="x (px)", ylabel="y (px)",
+           title=f"Projected-to-observed residuals ({magnification:g}×)")
+    return fig
+
+
+def plot_checkerboard_poses(result: "IntrinsicCalibration") -> Figure:
+    """Show checkerboard inner-corner outlines in the camera coordinate system."""
+    board = result.board
+    x, y = (board.columns - 1) * board.square_size, (board.rows - 1) * board.square_size
+    outline = np.array([[0, 0, 0], [x, 0, 0], [x, y, 0], [0, y, 0], [0, 0, 0]])
+    fig = plt.figure(layout="constrained")
+    ax = fig.add_subplot(projection="3d")
+    for capture, rvec, tvec in zip(result.capture_ids, result.rvecs, result.tvecs, strict=True):
+        camera_points = outline @ cv2.Rodrigues(rvec)[0].T + tvec
+        ax.plot(*camera_points.T, label=capture)
+    ax.set(xlabel=f"X right ({board.length_unit})", ylabel=f"Y down ({board.length_unit})",
+           zlabel=f"Z forward ({board.length_unit})", aspect="equal")
+    ax.legend(title="Capture", fontsize="small")
+    return fig
+
+
+def plot_intrinsic_stability(results: dict[str, "IntrinsicCalibration"]) -> Figure:
+    """Show focal lengths, principal point coordinates, and all five distortion coefficients."""
+    fig, axes = plt.subplots(3, 1, figsize=(9, 8), sharex=True, layout="constrained")
+    for label, result in results.items():
+        for ax, values, names in zip(
+            axes, ((result.K[0, 0], result.K[1, 1]), (result.K[0, 2], result.K[1, 2]), result.D),
+            (("fx", "fy"), ("cx", "cy"), result.distortion_order), strict=True,
+        ):
+            for value, name in zip(values, names, strict=True):
+                ax.scatter(label, value, label=name if label == next(iter(results)) else None,
+                           color=f"C{names.index(name)}")
+    for ax, title in zip(axes, ("Focal length (px)", "Principal point (px)", "Distortion")):
+        ax.set_ylabel(title)
+        ax.legend(ncols=5)
+    axes[-1].tick_params(axis="x", labelrotation=25)
     return fig
