@@ -54,3 +54,16 @@ board_detection:
   subpixel_window: [5, 5]  # Half-window in pixels
   subpixel_criteria: [30, 0.01]  # Maximum iterations and epsilon in pixels
   sb_flags: 2  # CALIB_CB_NORMALIZE_IMAGE
+
+intrinsic_calibration:
+  # Camera model is inherited from calibration.camera_model.
+  distortion_coefficients: [k1, k2, p1, p2, k3]
+  flags: 0
+  termination: [100, 1.0e-12]  # Maximum iterations and epsilon
+  fit_split: fit
+  validation_split: validation
+  experiment_seed: 42
+  outputs:  # Relative to output_dir
+    calibration: calibration
+    metrics: metrics/stage03
+    figures: figures/stage03
