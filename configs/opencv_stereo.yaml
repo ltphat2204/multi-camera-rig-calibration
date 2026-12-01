@@ -47,3 +47,10 @@ split:
   validation_count: 2
   test_count: 2
 random_seed: 42
+
+board_detection:
+  method: classic
+  classic_flags: 3  # CALIB_CB_ADAPTIVE_THRESH | CALIB_CB_NORMALIZE_IMAGE
+  subpixel_window: [5, 5]  # Half-window in pixels
+  subpixel_criteria: [30, 0.01]  # Maximum iterations and epsilon in pixels
+  sb_flags: 2  # CALIB_CB_NORMALIZE_IMAGE
