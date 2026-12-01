@@ -132,3 +132,25 @@ def test_load_saved_stage02_monocular_rows(tmp_path, observations):
     selected, = load_stage02_views(path, method="classic", camera_id=1, split="fit")
     assert selected.capture_id == b.capture_id
     np.testing.assert_array_equal(selected.image_points.reshape(-1, 2), b.image_points)
+
+
+@pytest.mark.parametrize(("model", "fixed"), [
+    ("pinhole", (0, 1, 2, 3, 4)),
+    ("radial", (2, 3, 4)),
+])
+def test_constrained_calibration_keeps_fixed_coefficients_zero(observations, model, fixed):
+    from rig_calibration.distortion import DISTORTION_ORDER, get_distortion_model_flags
+
+    result = calibrate_intrinsics(observations[0][:-2], BOARD, distortion_model=model,
+                                  initial_distortion=np.zeros(5))
+    assert result.distortion_model == model
+    assert result.flags == get_distortion_model_flags(model)
+    assert result.fixed_coefficients == tuple(DISTORTION_ORDER[i] for i in fixed)
+    assert result.free_coefficients == tuple(name for name in DISTORTION_ORDER
+                                             if name not in result.fixed_coefficients)
+    np.testing.assert_array_equal(result.D[list(fixed)], 0)
+    invalid = np.zeros(5)
+    invalid[fixed[0]] = 0.01
+    with pytest.raises(ValueError, match="fixed coefficients"):
+        calibrate_intrinsics(observations[0][:-2], BOARD, distortion_model=model,
+                             initial_distortion=invalid)

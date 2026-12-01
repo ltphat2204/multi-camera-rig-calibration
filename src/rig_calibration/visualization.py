@@ -145,3 +145,84 @@ def plot_intrinsic_stability(results: dict[str, "IntrinsicCalibration"]) -> Figu
         ax.legend(ncols=5)
     axes[-1].tick_params(axis="x", labelrotation=25)
     return fig
+
+
+def plot_undistortion_comparison(image: Image, corrections, *, points=None, pattern=None) -> Figure:
+    """Show original BGR image and corrected images with ROI, invalid pixels and corner grids.
+
+    Each correction is (image, maps, corrected pixel points, invalid pixel mask).
+    """
+    from matplotlib.patches import Rectangle
+
+    fig, axes = plt.subplots(1, 1 + len(corrections), figsize=(16, 4), layout="constrained")
+    panels = [(image, "Original", points, None, None)]
+    for corrected, maps, xy, invalid in corrections:
+        label = f"Alpha {maps.alpha:g}" if maps is not None else "Direct correction"
+        panels.append((corrected, label, xy, maps, invalid))
+    for ax, (frame, label, xy, maps, invalid) in zip(axes, panels, strict=True):
+        ax.imshow(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        if invalid is not None:
+            overlay = np.zeros((*invalid.shape, 4))
+            overlay[invalid] = (1, 0.24, 0.24, 0.65)
+            ax.imshow(overlay)
+        if maps is not None:
+            x, y, width, height = maps.roi
+            dx, dy = maps.crop_offset
+            ax.add_patch(Rectangle((x - dx - 0.5, y - dy - 0.5), width, height,
+                                   fill=False, edgecolor="yellow", linewidth=1.3))
+        if xy is not None:
+            grid = np.asarray(xy).reshape(-1, 2)
+            ax.scatter(*grid.T, s=5, color="cyan")
+            if pattern is not None:
+                columns, rows = pattern
+                grid = grid.reshape(rows, columns, 2)
+                for line in (*grid, *grid.transpose(1, 0, 2)):
+                    ax.plot(*line[[0, -1]].T, color="cyan", linewidth=0.55)
+        ax.set_title(label)
+        ax.set_axis_off()
+    return fig
+
+
+def plot_distortion_displacement(K, D, image_size: tuple[int, int]) -> Figure:
+    """Show raw-to-undistorted pixel displacement at fixed K, in pixel units."""
+    from .distortion import undistort_points
+
+    width, height = image_size
+    x, y = np.meshgrid(np.linspace(0, width - 1, 19), np.linspace(0, height - 1, 15))
+    raw = np.column_stack((x.ravel(), y.ravel()))
+    delta = undistort_points(raw, K, D, coordinates="pixel") - raw
+    fig, ax = plt.subplots(layout="constrained")
+    vectors = ax.quiver(*raw.T, *delta.T, np.linalg.norm(delta, axis=1),
+                        angles="xy", scale_units="xy", scale=1)
+    fig.colorbar(vectors, ax=ax, label="Displacement (px)")
+    ax.set(xlim=(0, width), ylim=(height, 0), aspect="equal",
+           xlabel="x (px)", ylabel="y (px)", title="Optical correction at fixed K")
+    return fig
+
+
+def plot_residuals_by_radius(series: dict, bins: np.ndarray) -> Figure:
+    """Plot (dimensionless radius, pixel magnitude) samples and residual distributions."""
+    fig, (spatial, distribution) = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+    maximum = max(np.max(magnitude) for _, magnitude in series.values())
+    error_bins = np.linspace(0, max(maximum, 0.001), 20)
+    for index, (label, (radius, magnitude)) in enumerate(series.items()):
+        spatial.scatter(radius, magnitude, s=9, alpha=0.35, color=f"C{index}")
+        distribution.hist(magnitude, bins=error_bins, histtype="step", label=label)
+    for edge in bins[1:-1]:
+        spatial.axvline(edge, color="0.75", linewidth=0.8)
+    spatial.set(xlabel="Undistorted normalized radius", ylabel="Residual magnitude (px)")
+    distribution.set(xlabel="Residual magnitude (px)", ylabel="Points")
+    distribution.legend()
+    return fig
+
+
+def plot_calibration_model_comparison(fits: dict, validations: dict) -> Figure:
+    """Compare point-weighted fit and validation RMS in original image pixels."""
+    fig, ax = plt.subplots(layout="constrained")
+    positions = np.arange(len(fits))
+    ax.bar(positions - 0.18, [result.errors.rms for result in fits.values()], 0.36, label="Fit")
+    ax.bar(positions + 0.18, [validations[model].errors.rms for model in fits], 0.36,
+           label="Validation")
+    ax.set(xticks=positions, xticklabels=list(fits), ylabel="Reprojection RMS (px)")
+    ax.legend()
+    return fig
