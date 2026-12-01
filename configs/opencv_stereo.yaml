@@ -1,0 +1,18 @@
+dataset:
+  name: opencv_stereo
+  data_root: data/raw/opencv_stereo
+  left_image_dir: data/raw/opencv_stereo/left
+  right_image_dir: data/raw/opencv_stereo/right
+
+calibration:
+  target: checkerboard
+  inner_corners:
+    columns: 9
+    rows: 6
+  square_size: 1.0
+  length_unit: square unit
+  camera_model: pinhole
+  reference_camera: left
+
+output_dir: outputs/
+random_seed: 42
