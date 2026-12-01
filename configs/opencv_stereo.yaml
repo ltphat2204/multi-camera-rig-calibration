@@ -1,8 +1,24 @@
 dataset:
   name: opencv_stereo
+  source: https://github.com/opencv/opencv/tree/49486f61fb25722cbcf586b7f4320921d46fb38e/samples/data
+  source_revision: 49486f61fb25722cbcf586b7f4320921d46fb38e
+  provenance: Local JPEGs matched Git blob hashes at the OpenCV 4.12.0 sample revision. Original download history is unknown.
+  pair_reference: https://github.com/opencv/opencv/blob/49486f61fb25722cbcf586b7f4320921d46fb38e/samples/data/stereo_calib.xml
   data_root: data/raw/opencv_stereo
   left_image_dir: data/raw/opencv_stereo/left
   right_image_dir: data/raw/opencv_stereo/right
+  camera_ids:
+    left: 0
+    right: 1
+  image_resolution:
+    width: 640
+    height: 480
+  timestamps_available: false
+  processed_dir: data/processed/opencv_stereo
+  limitations:
+    - Thirteen captures permit a provisional split and exploratory calibration.
+    - Physical checkerboard square size is unknown.
+    - Timestamps, temporal synchronization, and pose or session groupings are unverified.
 
 calibration:
   target: checkerboard
@@ -13,6 +29,21 @@ calibration:
   length_unit: square unit
   camera_model: pinhole
   reference_camera: left
+  geometry_verification: OpenCV sample defaults specify 9 columns by 6 rows of inner corners. Fit examples were visually inspected.
+  geometry_reference: https://github.com/opencv/opencv/blob/49486f61fb25722cbcf586b7f4320921d46fb38e/samples/cpp/stereo_calib.cpp
+
+coordinate_conventions:
+  vectors: column
+  camera_axes:
+    x: right
+    y: down
+    z: forward
+  transform: T_b_from_a maps coordinates from frame a to frame b
+  rig_frame: Left camera (camera 0) defines the rig frame
+  poses: Rig extrinsics are fixed across captures. Calibration target poses can change per capture.
 
 output_dir: outputs/
+split:
+  validation_count: 2
+  test_count: 2
 random_seed: 42
