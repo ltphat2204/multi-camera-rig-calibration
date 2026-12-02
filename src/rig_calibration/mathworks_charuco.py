@@ -1,5 +1,6 @@
 """Load and calibrate a three-camera subset of the MathWorks ChArUco dataset."""
 
+from contextlib import contextmanager
 from dataclasses import asdict
 from hashlib import file_digest
 from itertools import combinations
@@ -84,8 +85,8 @@ def _fit_intrinsics(views):
     return selected, comparisons
 
 
-def run_mathworks_rig(path=ARCHIVE_PATH):
-    """Fit intrinsics on fit images only, then fit and evaluate three stereo edges."""
+@contextmanager
+def _open_verified_archive(path):
     with Path(path).open("rb") as stream:
         digest = file_digest(stream, "sha256").hexdigest()
         if digest != ARCHIVE_SHA256:
@@ -95,7 +96,37 @@ def run_mathworks_rig(path=ARCHIVE_PATH):
             license_text = archive.read("LICENSE").decode("utf-8")
             if not license_text.startswith("MIT License\n\nCopyright (c) 2021 Francois Rameau"):
                 raise ValueError("MathWorks archive license does not match the expected MIT notice")
-            views, records = _detect_views(archive)
+            yield archive, digest, license_text
+
+
+def load_mathworks_views(path=ARCHIVE_PATH):
+    """Read and detect the pinned local archive without fitting or writing anything.
+
+    Return split-indexed views, all detection records, archive provenance, and
+    the archive's license text. Partial detections stay in the records only.
+    """
+    with _open_verified_archive(path) as (archive, digest, license_text):
+        views, records = _detect_views(archive)
+    provenance = dict(source=SOURCE_DOC, archive=ARCHIVE_URL, sha256=digest,
+                      license="MIT (archive LICENSE)")
+    return views, records, provenance, license_text
+
+
+def load_mathworks_image(camera_id, capture_id, path=ARCHIVE_PATH):
+    """Read one original BGR image from the verified local dataset archive."""
+    if camera_id not in CAMERAS or capture_id not in {f"Image{i:03d}" for i in range(1, 21)}:
+        raise ValueError("unknown MathWorks camera or capture")
+    name = f"{CAMERAS[camera_id]}/{capture_id}.png"
+    with _open_verified_archive(path) as (archive, _, _license):
+        image = cv2.imdecode(np.frombuffer(archive.read(name), np.uint8), cv2.IMREAD_COLOR)
+    if image is None or image.shape[:2][::-1] != IMAGE_SIZE:
+        raise ValueError(f"{name}: expected a decodable {IMAGE_SIZE} image")
+    return image
+
+
+def run_mathworks_rig(path=ARCHIVE_PATH):
+    """Fit intrinsics on fit images only, then fit and evaluate three stereo edges."""
+    views, records, provenance, license_text = load_mathworks_views(path)
     intrinsics, camera_metrics = _fit_intrinsics(views)
     edges, cross_rows, epipolar_rows = [], [], []
     for source, destination in combinations(CAMERAS, 2):
@@ -130,7 +161,7 @@ def run_mathworks_rig(path=ARCHIVE_PATH):
         cycle=dict(**asdict(closure), direct_path=direct, alternate_path=alternate,
                    T_direct=compose_path(graph, direct), T_alternate=compose_path(graph, alternate)))
     metadata = dict(dataset="MathWorks Overlapping Cameras — ChArUco (Cam001–Cam003)",
-                    source=SOURCE_DOC, archive=ARCHIVE_URL, sha256=digest, license="MIT (archive LICENSE)",
+                    **provenance,
                     opencv=cv2.__version__, image_size=IMAGE_SIZE, cameras=CAMERAS,
                     board=dict(squares=[5, 5], square_m=BOARD.square_size, marker_m=0.068,
                                dictionary="DICT_6X6_1000", marker_ids=list(range(144, 156))),

@@ -252,9 +252,10 @@ class BoardPose:
 
 
 def estimate_board_pose(view, K, D, *, method="ITERATIVE", max_rms_px=2.0):
-    """Select the lowest reprojection RMS among finite, positive-depth PnP candidates."""
-    if method not in ("ITERATIVE", "IPPE") or not np.isfinite(max_rms_px) or max_rms_px <= 0:
-        raise ValueError("use ITERATIVE or IPPE with a positive finite RMS threshold")
+    """Select a finite, positive-depth PnP pose; None disables RMS rejection."""
+    if method not in ("ITERATIVE", "IPPE") or (max_rms_px is not None and
+            (not np.isfinite(max_rms_px) or max_rms_px <= 0)):
+        raise ValueError("use ITERATIVE or IPPE with a positive finite RMS threshold or None")
     xyz = np.ascontiguousarray(view.object_points, dtype=float)
     xy = np.ascontiguousarray(view.image_points, dtype=float).reshape(-1, 1, 2)
     try:
@@ -283,7 +284,7 @@ def estimate_board_pose(view, K, D, *, method="ITERATIVE", max_rms_px=2.0):
     if not candidates:
         return BoardPose(None, None, None, False, False, "no finite positive-depth PnP solution")
     rms, R, t = min(candidates, key=lambda item: item[0])
-    valid = rms <= max_rms_px
+    valid = max_rms_px is None or rms <= max_rms_px
     return BoardPose(R, t, rms, True, valid, None if valid else "PnP RMS exceeds threshold")
 
 
@@ -335,18 +336,29 @@ def _xy(points):
     return xy.reshape(-1, 2)
 
 
-def epipolar_distances(points0, points1, matrix):
-    """Sampson distance in the input units; use normalized rays with E, ideal pixels with F."""
+def epipolar_distances(points0, points1, matrix, *, allow_degenerate=False):
+    """Root Sampson distance; with allow_degenerate, invalid denominators yield NaN."""
     x0, x1 = _xy(points0), _xy(points1)
     matrix = np.asarray(matrix, dtype=float)
     if x0.shape != x1.shape or matrix.shape != (3, 3) or not np.isfinite(matrix).all():
         raise ValueError("expected matched points and a finite 3x3 epipolar matrix")
     x0, x1 = (np.column_stack((x, np.ones(len(x)))) for x in (x0, x1))
+    if allow_degenerate:
+        # F is homogeneous; normalize before using a floating-point tolerance.
+        max_abs = np.max(np.abs(matrix))
+        if max_abs:
+            matrix = matrix / max_abs
     l1, l0 = x0 @ matrix.T, x1 @ matrix
     scale = np.linalg.norm(np.column_stack((l1[:, :2], l0[:, :2])), axis=1)
-    if np.any(scale == 0):
-        raise ValueError("undefined Sampson distance at epipole")
-    return np.abs(np.einsum("ij,ij->i", x1, l1)) / scale
+    numerator = np.abs(np.einsum("ij,ij->i", x1, l1))
+    if not allow_degenerate:
+        if np.any(scale == 0):
+            raise ValueError("undefined Sampson distance at epipole")
+        return numerator / scale
+    tolerance = (np.finfo(float).eps * np.linalg.norm(matrix)
+                 * (np.linalg.norm(x0, axis=1) + np.linalg.norm(x1, axis=1)))
+    valid = np.isfinite(scale) & (scale > tolerance)
+    return np.divide(numerator, scale, out=np.full(len(scale), np.nan), where=valid)
 
 
 def epipolar_errors(pair, stereo):
