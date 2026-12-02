@@ -11,7 +11,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from rig_calibration import stereo
 from rig_calibration.board_detection import generate_object_points
 from rig_calibration.intrinsic import DEFAULT_CRITERIA, BoardGeometry, CalibrationView
-from rig_calibration.stage05 import load_stage02_stereo_pairs
+from rig_calibration.stereo_dataset import load_certified_stereo_pairs
 
 BOARD = BoardGeometry(9, 6, 0.04, "m")
 SIZE = (640, 480)
@@ -357,7 +357,7 @@ def test_stage02_loader_pairs_shuffled_rows_only_when_certified(tmp_path):
         classic_stereo_indices=np.array([[6, 2], [7, 3], [5, 0]]),
     )
     expected = {pair.capture_id: pair.split for pair in (fit, heldout, uncertified, missing)}
-    result = load_stage02_stereo_pairs(path, "classic", expected, BOARD, SIZE)
+    result = load_certified_stereo_pairs(path, "classic", expected, BOARD, SIZE)
     assert [(pair.capture_id, pair.split) for pair in result.included] == [
         (heldout.capture_id, "validation"), (fit.capture_id, "fit"),
     ]

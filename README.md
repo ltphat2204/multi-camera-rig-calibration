@@ -116,7 +116,8 @@ Stage 05 writes local artifacts:
 ```text
 multi-camera-rig-calibration/
 ├── configs/
-│   └── opencv_stereo.yaml
+│   ├── opencv_stereo.yaml
+│   └── synthetic_rig.yaml
 ├── data/                         # Local datasets (not tracked)
 │   ├── raw/opencv_stereo/
 │   │   ├── left/
@@ -137,8 +138,13 @@ multi-camera-rig-calibration/
 │   ├── dataset.py
 │   ├── distortion.py
 │   ├── intrinsic.py
-│   ├── stage05.py
+│   ├── calibration_io.py
+│   ├── evaluation.py
+│   ├── mathworks_charuco.py
+│   ├── rig.py
 │   ├── stereo.py
+│   ├── stereo_dataset.py
+│   ├── synthetic_rig.py
 │   └── visualization.py
 ├── tests/
 │   ├── test_board_detection.py
@@ -146,6 +152,8 @@ multi-camera-rig-calibration/
 │   ├── test_dataset.py
 │   ├── test_distortion.py
 │   ├── test_intrinsic.py
+│   ├── test_mathworks_charuco.py
+│   ├── test_rig.py
 │   └── test_stereo.py
 ├── .gitignore
 ├── pyproject.toml
@@ -153,8 +161,8 @@ multi-camera-rig-calibration/
 └── uv.lock
 ```
 
-- `src/rig_calibration/`: reusable dataset, projection, detection, calibration, undistortion, and plotting code.
-- `notebooks/`: research, experiments, visualization, and analysis.
+- `src/rig_calibration/`: modules are named by responsibility. `stereo.py` fits pairs, `rig.py` composes camera transforms, and `evaluation.py` aggregates held-out metrics. `stereo_dataset.py`, `synthetic_rig.py`, and `mathworks_charuco.py` prepare their respective inputs and experiments; `calibration_io.py` and `visualization.py` write artifacts and build figures.
+- `notebooks/`: research stages, experiment setup, and analysis.
 - `configs/`: dataset and experiment configuration.
 - `data/`: local datasets.
 - `tests/`: unit tests using temporary fixtures and synthetic observations.

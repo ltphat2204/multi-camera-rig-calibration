@@ -1,4 +1,4 @@
-"""Stage 05 experiment inputs, metric tables and artifacts for the research notebook."""
+"""Load verified stereo observations and camera intrinsics for the OpenCV baseline."""
 
 import json
 from dataclasses import asdict
@@ -10,15 +10,10 @@ import pandas as pd
 
 from .dataset import load_config
 from .intrinsic import BoardGeometry, CalibrationView, load_intrinsic_calibration
-from .stereo import (
-    TRANSFORM_CONVENTION, PairedObservations, StereoPair, cross_camera_reprojection,
-    epipolar_errors, error_summary, homogeneous_transform, invert_transform,
-    rectification_errors, rectified_pair_points, stereo_baseline, stereo_camera_center,
-    validate_stereo_pairs,
-)
+from .stereo import TRANSFORM_CONVENTION, PairedObservations, StereoPair, validate_stereo_pairs
 
 
-def load_stage02_stereo_pairs(path, method, expected, board, image_size):
+def load_certified_stereo_pairs(path, method, expected, board, image_size):
     """Join the certified Stage 02 stereo rows to expected {capture_id: split}.
 
     Monocular detections alone do not certify relative corner orientation. Stage 02
@@ -70,7 +65,7 @@ def load_stage02_stereo_pairs(path, method, expected, board, image_size):
     return PairedObservations(included, dict(sorted(rejected.items())))
 
 
-def load_stage05_inputs(config_path="configs/opencv_stereo.yaml"):
+def load_opencv_stereo_inputs(config_path="configs/opencv_stereo.yaml"):
     config = load_config(config_path)
     options = config["stereo_calibration"]
     root, output = config["project_root"], config["output_dir"]
@@ -139,7 +134,7 @@ def load_stage05_inputs(config_path="configs/opencv_stereo.yaml"):
             or dict(zip(manifest["capture_id"], manifest["split"])) != expected):
         raise ValueError("manifest disagrees with frozen fit/validation capture membership")
     manifest = manifest.set_index("capture_id")
-    checked = load_stage02_stereo_pairs(inputs["stage02_observations.npz"], detector, expected, board, image_size)
+    checked = load_certified_stereo_pairs(inputs["stage02_observations.npz"], detector, expected, board, image_size)
     rejected = dict(checked.excluded)
     included = []
     for pair in checked.included:
@@ -174,91 +169,3 @@ def load_pair_images(config, manifest, capture_id, image_size):
     if any(image is None or image.shape[:2][::-1] != image_size for image in images):
         raise ValueError(f"capture {capture_id}: missing image or original dimensions mismatch")
     return images
-
-
-def _metric_rows(capture_id, split, groups, metrics):
-    return [dict(capture_id=capture_id, split=split, metric=name, unit=unit, **error_summary(values))
-            for (name, unit), values in zip(groups, metrics, strict=True)]
-
-
-def evaluate_epipolar_rectification(pairs, stereo, rectification):
-    groups = (("E_sampson", "normalized"), ("F_sampson", "px"),
-              ("rectified_vertical" if rectification.axis == "horizontal" else "rectified_horizontal", "px"))
-    rows, pooled = [], {}
-    for pair in pairs:
-        rectified = rectified_pair_points(pair, stereo, rectification)
-        metrics = (*epipolar_errors(pair, stereo), rectification_errors(*rectified, rectification.axis))
-        rows.extend(_metric_rows(pair.capture_id, pair.split, groups, metrics))
-        pooled.setdefault(pair.split, []).append(metrics)
-    for split, records in pooled.items():
-        rows.extend(_metric_rows("aggregate", split, groups, tuple(map(np.concatenate, zip(*records)))))
-    return rows
-
-
-def evaluate_cross_camera(pairs, stereo, **pnp_options):
-    rows, results, errors = [], {}, []
-    for pair in pairs:
-        result = cross_camera_reprojection(pair, stereo, **pnp_options)
-        results[pair.capture_id] = result
-        error = [] if result.residuals is None else np.linalg.norm(result.residuals, axis=1)
-        errors.extend(error)
-        rows.append(dict(capture_id=pair.capture_id, split=pair.split,
-                         status="valid" if result.reason is None else "rejected",
-                         reason=result.reason, left_pose_rms_px=result.left_pose.rms_px, **error_summary(error)))
-    rows.append(dict(capture_id="aggregate", split=None, status="summary", reason=None,
-                     left_pose_rms_px=None, **error_summary(errors)))
-    return rows, results
-
-
-def _json_array(value):
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    raise TypeError(f"unsupported JSON value {type(value).__name__}")
-
-
-def save_stage05_outputs(paths, stereo, rectification, maps, metadata, options, pnp_rows,
-                         pnp_summaries, epipolar_rows, cross_rows):
-    """Persist calibration, maps, point-weighted summaries and capture-level evidence."""
-    for path in paths.values():
-        path.mkdir(parents=True, exist_ok=True)
-    unit = stereo.board.length_unit
-    center = stereo_camera_center(stereo.R10, stereo.t10)
-    baseline = stereo_baseline(stereo.R10, stereo.t10)
-    validation = options["validation_split"]
-    payload = dict(schema_version=1, **asdict(stereo), camera_order=metadata["camera_order"],
-                   intrinsics_provenance=metadata["intrinsics"], transform_convention=TRANSFORM_CONVENTION,
-                   T_1_from_0=homogeneous_transform(stereo.R10, stereo.t10),
-                   T_0_from_1=invert_transform(stereo.R10, stereo.t10), C1_in_camera0=center,
-                   baseline=baseline, length_unit=unit, pnp=pnp_summaries,
-                   held_out_epipolar=[row for row in epipolar_rows
-                                      if row["capture_id"] == "aggregate" and row["split"] == validation],
-                   held_out_cross_camera=cross_rows[-1])
-    settings = options["rectification"]
-    for name, data in (
-        ("stereo_calibration", payload),
-        ("rectification", dict(schema_version=1, **asdict(rectification), original_size=stereo.image_size,
-                               camera_order=metadata["camera_order"], map_representation=settings["map_representation"],
-                               interpolation=settings["interpolation"])),
-        ("metadata", dict(schema_version=1, **metadata, options=options)),
-    ):
-        (paths["calibration"] / f"{name}.json").write_text(
-            json.dumps(data, default=_json_array, indent=2, allow_nan=False) + "\n", encoding="utf-8",
-        )
-    np.savez_compressed(paths["calibration"] / "stereo_maps.npz", map0_1=maps[0][0], map0_2=maps[0][1],
-                        map1_1=maps[1][0], map1_2=maps[1][1])
-    per_view = [dict(capture_id=capture, left_rms_px=None if stereo.per_view_rms is None else stereo.per_view_rms[i, 0],
-                     right_rms_px=None if stereo.per_view_rms is None else stereo.per_view_rms[i, 1])
-                for i, capture in enumerate(stereo.capture_ids)]
-    for name, rows in (
-        ("stereo_calibration_summary", [dict(fit_rms_px=stereo.rms, fit_count=len(stereo.capture_ids),
-                                             validation_count=sum(row["status"] == "valid" for row in cross_rows),
-                                             validation_cross_camera_rms_px=cross_rows[-1]["rms"],
-                                             included_count=len(metadata["included"]),
-                                             excluded_count=len(metadata["excluded"]), baseline=baseline,
-                                             length_unit=unit, rectification_axis=rectification.axis)]),
-        ("per_view_errors", per_view), ("pnp_relative_poses", pnp_rows),
-        ("epipolar_errors", epipolar_rows), ("cross_camera_reprojection", cross_rows),
-    ):
-        records = [{key: json.dumps(value.tolist()) if isinstance(value, np.ndarray) else value
-                    for key, value in row.items()} for row in rows]
-        pd.DataFrame(records).to_csv(paths["metrics"] / f"{name}.csv", index=False)

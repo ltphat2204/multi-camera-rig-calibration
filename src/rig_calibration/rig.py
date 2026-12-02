@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from .stereo import invert_transform as _invert_rt, validate_rotation
+from .stereo import homogeneous_transform, invert_transform as _invert_rt, validate_rotation
 
 TRANSFORM_CONVENTION = "T_b_from_a maps frame a into frame b; column vectors; OpenCV x right, y down, z forward"
 
@@ -32,12 +32,20 @@ def compose_transforms(T_k_from_j, T_j_from_i):
     return validate_transform(validate_transform(T_k_from_j) @ validate_transform(T_j_from_i))
 
 
+def relative_transform(T_destination_from_rig, T_source_from_rig):
+    """Convert two rig-relative poses to T_destination_from_source."""
+    return compose_transforms(T_destination_from_rig, invert_transform(T_source_from_rig))
+
+
 @dataclass(frozen=True)
 class TransformError:
     residual: np.ndarray
     rotation_rad: float
     rotation_deg: float
     translation: float
+
+    def metrics(self):
+        return dict(rotation_rad=self.rotation_rad, rotation_deg=self.rotation_deg, translation=self.translation)
 
 
 def compare_transforms(estimate, reference):
@@ -76,6 +84,12 @@ class RigEdge:
             if rms.shape != (len(ids), 2) or not np.isfinite(rms).all() or (rms < 0).any():
                 raise ValueError("expected (source, destination) RMS for every capture")
             object.__setattr__(self, "per_view_rms_px", tuple(map(tuple, rms.tolist())))
+
+    @classmethod
+    def from_stereo(cls, source, destination, fit):
+        """Attach physical camera IDs to a fitted local source-to-destination transform."""
+        return cls(source, destination, homogeneous_transform(fit.R10, fit.t10),
+                   fit.capture_ids, fit.rms, fit.per_view_rms)
 
     @property
     def observation_count(self):

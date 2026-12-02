@@ -8,8 +8,9 @@ from numpy.testing import assert_allclose, assert_array_equal
 import pytest
 
 from rig_calibration import rig
-from rig_calibration.stage06 import load_stage06_config, run_stage06, save_stage06_outputs
+from rig_calibration.calibration_io import save_synthetic_rig_outputs
 from rig_calibration.stereo import homogeneous_transform
+from rig_calibration.synthetic_rig import load_synthetic_rig_config, run_synthetic_rig
 
 
 def pose(rvec, t):
@@ -47,6 +48,7 @@ def test_inverse_and_order_of_composition():
     assert_allclose(rig.invert_transform(T10) @ (T10 @ point), point)
     assert_allclose(rig.compose_transforms(T21, T10) @ point, T21 @ (T10 @ point))
     assert not np.allclose(T21 @ T10, T10 @ T21)
+    assert_allclose(rig.relative_transform(T20, T10), T21, atol=1e-15)
 
 
 def test_edge_direction_and_reverse_traversal(triangle):
@@ -135,7 +137,7 @@ def test_perturbation_and_absolute_accuracy_have_separate_residuals(triangle):
 
 
 def test_synthetic_stereo_pipeline_and_export(tmp_path):
-    result = run_stage06(load_stage06_config())
+    result = run_synthetic_rig(load_synthetic_rig_config())
     ideal, noisy, perturbed = (result["graphs"][name] for name in ("ideal", "noisy", "perturbed"))
     assert tuple(edge.observation_count for edge in ideal.edges.values()) == (18, 12, 18)
     assert ideal.connected and result["rigs"]["ideal"]["baseline"].paths[2] == (0, 1, 2)
@@ -150,6 +152,6 @@ def test_synthetic_stereo_pipeline_and_export(tmp_path):
     _, clean, injected = result["metrics"]["cycle_consistency"]
     assert injected["rotation_deg"] > 1.4 > clean["rotation_deg"]
     assert injected["translation"] > 0.01 > clean["translation"]
-    paths = save_stage06_outputs(result, {}, tmp_path)
+    paths = save_synthetic_rig_outputs(result, {}, tmp_path)
     assert (paths["calibration"] / "camera_graph.json").is_file()
     assert (paths["metrics"] / "cycle_consistency.csv").is_file()
