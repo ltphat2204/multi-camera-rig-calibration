@@ -1,0 +1,41 @@
+random_seed: 42
+image_size: [640, 480]
+output_dir: outputs
+calibration:
+  inner_corners: {columns: 9, rows: 6}
+  square_size: 0.03
+  length_unit: m
+# Camera count is the number of entries; rvec and t map rig to camera.
+cameras:
+  0:
+    intrinsics: [720, 710, 318, 241] # fx, fy, cx, cy (px)
+    distortion: [0, 0, 0, 0, 0]
+    rvec_rad: [0, 0, 0]
+    t_m: [0, 0, 0]
+    capture_range: [0, 18] # half-open indices
+  1:
+    intrinsics: [735, 725, 325, 237]
+    distortion: [0, 0, 0, 0, 0]
+    rvec_rad: [0.02, -0.04, 0.01]
+    t_m: [-0.14, 0.01, 0.015]
+    capture_range: [0, 24]
+  2:
+    intrinsics: [705, 715, 314, 244]
+    distortion: [0, 0, 0, 0, 0]
+    rvec_rad: [-0.03, -0.09, 0.02]
+    t_m: [-0.27, -0.06, 0.025]
+    capture_range: [6, 24]
+board_poses:
+  count: 24
+  rvec_min_rad: [-0.35, -0.35, -0.25]
+  rvec_max_rad: [0.35, 0.35, 0.25]
+  t_min_m: [-0.19, -0.17, 0.95]
+  t_max_m: [0.06, 0.04, 1.60]
+pairwise_edges: [[0, 1], [0, 2], [1, 2]]
+topology: auto
+pixel_noise_std_px: 0.5
+perturbation:
+  edge: [1, 2]
+  # Left-multiplied in the destination frame (rotation about camera y).
+  rvec_deg: [0, 1.5, 0]
+  t_m: [0.012, 0, 0]
