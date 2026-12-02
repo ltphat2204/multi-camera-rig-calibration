@@ -102,15 +102,18 @@ def plot_per_view_rms(results: dict[str, "PoseEvaluation"]) -> Figure:
 
 def plot_reprojection_vectors(
     observed: Points, residuals: Points, image_size: tuple[int, int], *, magnification: float = 20,
+    observed_to_predicted: bool = False,
 ) -> Figure:
-    """Draw projected-to-observed vectors with display-only magnification."""
+    """Draw residual vectors with display-only magnification."""
     delta = residuals.reshape(-1, 2)
-    projected = observed.reshape(-1, 2) - delta
+    xy = observed.reshape(-1, 2)
+    origin, arrows, direction = ((xy, -delta, "Observed-to-predicted") if observed_to_predicted
+                                 else (xy - delta, delta, "Projected-to-observed"))
     width, height = image_size
     fig, ax = plt.subplots(layout="constrained")
-    ax.quiver(*projected.T, *(magnification * delta).T, angles="xy", scale_units="xy", scale=1)
+    ax.quiver(*origin.T, *(magnification * arrows).T, angles="xy", scale_units="xy", scale=1)
     ax.set(xlim=(0, width), ylim=(height, 0), aspect="equal", xlabel="x (px)", ylabel="y (px)",
-           title=f"Projected-to-observed residuals ({magnification:g}×)")
+           title=f"{direction} vectors ({magnification:g}×)")
     return fig
 
 
@@ -522,3 +525,106 @@ def plot_mathworks_rig_experiment(graph, calibration, image_size):
     return dict(camera_graph=plot_camera_graph(graph, {"Selected rig": rig["selected_edges"]}, paths=paths),
                 rig_3d_visualization=plot_rig_poses({"Estimated": rig["T_camera_from_rig"]}, K, image_size,
                                                     calibration["length_unit"], depth=0.025))
+
+
+def _validation_series(rows, field, keys=("dataset", "method", "split")):
+    series = {}
+    for row in rows:
+        value = row.get(field)
+        if value is not None and np.isfinite(value):
+            label = " · ".join(str(row[k]) for k in keys)
+            series.setdefault(label, []).append(value)
+    return series
+
+
+def _validation_histogram(series, xlabel, bins):
+    fig, ax = plt.subplots(layout="constrained")
+    edges = np.histogram_bin_edges(np.concatenate(list(series.values())), bins=bins)
+    for label, values in series.items():
+        ax.hist(values, bins=edges, histtype="step", label=label)
+    ax.set(xlabel=xlabel, ylabel="Points")
+    ax.legend(fontsize="small")
+    return fig
+
+
+def plot_residual_histogram(rows, *, bins=30):
+    """Plot point magnitudes on a shared pixel grid."""
+    return _validation_histogram(_validation_series(rows, "residual_px"), "Reprojection magnitude (px)", bins)
+
+
+def plot_residual_boxplot(rows):
+    """Compare point magnitudes without hiding fliers."""
+    series = _validation_series(rows, "residual_px")
+    fig, ax = plt.subplots(layout="constrained")
+    ax.boxplot(list(series.values()))
+    ax.set_xticks(range(1, len(series) + 1), series, rotation=30, ha="right")
+    ax.set_ylabel("Reprojection magnitude (px)")
+    return fig
+
+
+def _validation_pixels(rows):
+    xy = np.array([[r["observed_x"], r["observed_y"]] for r in rows])
+    return xy, np.array([[r["residual_x"], r["residual_y"]] for r in rows])
+
+
+def plot_residual_vectors(rows, *, magnification=20):
+    """Show one camera/protocol group, with observed → predicted arrows."""
+    row = rows[0]
+    return plot_reprojection_vectors(*_validation_pixels(rows), (row["width"], row["height"]),
+                                     magnification=magnification, observed_to_predicted=True)
+
+
+def plot_residual_overlay(image, rows):
+    """Overlay one target capture in original pixels."""
+    if image.shape[:2][::-1] != (rows[0]["width"], rows[0]["height"]):
+        raise ValueError("overlay resolution does not match evaluated capture")
+    return plot_reprojection_overlay(image, *_validation_pixels(rows))
+
+
+def plot_region_heatmap(rows):
+    """Show RMS and sample counts in one camera/protocol grid; grey means unsampled."""
+    row = rows[0]
+    grid = np.full((row["grid_rows"], row["grid_cols"]), np.nan)
+    fig, ax = plt.subplots(layout="constrained")
+    for region in rows:
+        x, y = region["grid_x"], region["grid_y"]
+        if region["n"]:
+            grid[y, x] = region["rms"]
+            ax.text(x, y, str(region["n"]), ha="center", va="center", color="white",
+                    bbox=dict(facecolor="black", alpha=.5, edgecolor="none", pad=1))
+    heatmap = ax.imshow(grid, cmap=plt.get_cmap("viridis").with_extremes(bad="0.85"), vmin=0)
+    fig.colorbar(heatmap, ax=ax, label="Reprojection RMS (px)")
+    ax.set(xlabel="Grid column", ylabel="Grid row", title="Regional RMS (cell labels: point counts)")
+    return fig
+
+
+def plot_per_image_comparison(rows):
+    """Compare capture RMS for the protocols that produced measurements."""
+    fig, ax = plt.subplots(figsize=(10, 4), layout="constrained")
+    labels = list(dict.fromkeys((r["camera_id"], r["capture_id"]) for r in rows if r["n"]))
+    for method in dict.fromkeys(r["method"] for r in rows if r["n"]):
+        group = [r for r in rows if r["method"] == method and r["n"]]
+        ax.scatter([labels.index((r["camera_id"], r["capture_id"])) for r in group],
+                   [r["rms"] for r in group], label=method)
+    ax.set_xticks(range(len(labels)), [f"{i}: {c}" for i, c in labels], rotation=30, ha="right")
+    ax.set(xlabel="Camera: capture", ylabel="Reprojection RMS (px)")
+    ax.legend()
+    return fig
+
+
+def plot_geometry_distribution(rows, xlabel, *, bins=30):
+    """Plot a single geometry metric, retaining signs for rectification."""
+    return _validation_histogram(_validation_series(rows, "value", ("dataset", "camera_pair", "split")),
+                                 xlabel, bins)
+
+
+def plot_synthetic_ground_truth(rows, *, unit="m"):
+    """Plot three distinct transform errors, never mixing their units."""
+    fig, axes = plt.subplots(3, 1, figsize=(9, 7), layout="constrained", sharex=True)
+    for ax, field, label in zip(axes, ("rotation_deg", "camera_center_error", "translation_error"),
+                                ("Rotation (deg)", f"Camera center ({unit})", f"Translation ({unit})")):
+        ax.bar(range(len(rows)), [r[field] for r in rows])
+        ax.set_ylabel(label)
+    axes[-1].set_xticks(range(len(rows)), [f'{r["condition"]} · cam {r["camera"]}' for r in rows],
+                       rotation=30, ha="right")
+    return fig

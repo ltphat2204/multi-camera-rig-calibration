@@ -12,7 +12,7 @@ Temporal synchronization and joint bundle adjustment are advanced extensions rat
 
 ## Pipeline Status
 
-Stages 00–06 are complete. Stages 07–10 are planned.
+Stages 00–07 have been run locally. Stages 08–10 are planned; Stage 07 is exploratory validation, not application-level acceptance.
 
 | Stage | Description |
 |---|---|
@@ -32,7 +32,7 @@ The two-camera baseline now includes fixed-intrinsic stereo calibration and rect
 
 ## Datasets
 
-### OpenCV stereo samples (Stages 00–05)
+### OpenCV stereo samples (Stages 00–07)
 
 Use the [pinned OpenCV 4.12.0 sample directory](https://github.com/opencv/opencv/tree/49486f61fb25722cbcf586b7f4320921d46fb38e/samples/data) and its [stereo image list](https://github.com/opencv/opencv/blob/49486f61fb25722cbcf586b7f4320921d46fb38e/samples/data/stereo_calib.xml). If the dataset is absent, place the listed `leftNN.jpg` and `rightNN.jpg` files in `data/raw/opencv_stereo/left/` and `data/raw/opencv_stereo/right/`, respectively. The list contains IDs 01–09 and 11–14. The local baseline matched the upstream Git blobs and validated as 13 stereo pairs of 640 × 480 images. The numeric suffix identifies each capture.
 
@@ -103,13 +103,19 @@ Stage 05 fits a rigid transform with OpenCV `stereoCalibrate` and `CALIB_FIX_INT
 
 The baseline used 9 fit pairs and 2 held-out validation pairs, with 54 corners per pair and no rejections. The stereo fit RMS was **0.208 px**, and the baseline was **3.324 checkerboard square units**. On validation, horizontal rectification gave a median vertical mismatch of **0.107 px** (P95 **0.430 px**). Estimating the board pose from the left image alone and predicting the right image gave **0.273 px RMS** over 108 corners.
 
-These results do not verify synchronization or physical scale. The two validation captures were held out from the stereo fit but informed Stage 04 model selection. The final test split was not evaluated.
+These results do not verify synchronization or physical scale. The two validation captures were held out from the stereo fit but informed Stage 04 model selection. Stage 05 did not evaluate the final test split; Stage 07 evaluates it separately without refitting calibration.
 
 Stage 05 writes local artifacts:
 
 - `outputs/calibration/stage05/`: forward and inverse transforms, E and F, camera and input provenance, rectification matrices and ROIs, and reusable stereo maps.
 - `outputs/metrics/stage05/`: per-view fit errors, PnP consistency, epipolar and rectification residuals, and cross-camera validation scores.
 - `outputs/figures/stage05/`: camera geometry, pose dispersion, epipolar lines, rectification comparisons, and reprojection overlays.
+
+## Calibration Validation (Stage 07)
+
+`notebooks/research.ipynb` (Stage 07) reads the frozen Stage 04–06 calibration and split artifacts; it does not refit them. With the pinned raw OpenCV images and MathWorks archive present, run the Stage 07 cells in a fresh project kernel after installing with `uv sync`, or run the complete notebook from a clean kernel. Outputs are `outputs/metrics/stage07/` (summary, split-separated point/camera/image/region tables, failure cases, and diagnostics) and `outputs/figures/stage07/` (distributions, spatial maps, and original-image reprojection overlays). These outputs are local and are not tracked by Git.
+
+OpenCV test captures 07/08 give disjoint-corner RMS 0.242/0.234 px (cameras 0/1) and cross-camera RMS 0.387/0.404 px (both directions). MathWorks test uses Image019/020; its fit-reference poses were not saved by Stage 06, so those fit scores refit board pose with fixed K,D. Stage 06 did not persist MathWorks rectification; Stage 07 derives pairwise rectification from its fixed K,D and global rig poses without recalibration, saves the matrices under `outputs/metrics/stage07/mathworks_derived_rectification.json`, and measures held-out vertical residuals (test RMS 0.083/0.338/0.308 px for pairs 0–1/0–2/1–2). Validation was used to select earlier models; only the two reserved test captures per dataset are independent of that selection. Neither dataset demonstrates temporal synchronization, metric accuracy on real hardware, or drift. The notebook retains a one-pixel native-resolution **provisional diagnostic reference**, not a universal calibration threshold or application acceptance test. No deployment conclusion follows from its status.
 
 ## Project Structure
 
@@ -190,8 +196,8 @@ Launch JupyterLab with the project environment:
 uv run jupyter lab
 ```
 
-Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–05 in order. If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
+Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–07 in order (the MathWorks Stage 06/07 extension requires its separate pinned archive). If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
 
-Stage 06 can run in a clean kernel without running earlier stages. The synthetic experiment needs no downloads; to run Experiment F, first prepare the [MathWorks archive](#mathworks-overlapping-cameras-charuco).
+Stage 06 can run in a clean kernel without running earlier stages. The synthetic experiment needs no downloads; to run Experiment F, first prepare the [MathWorks archive](#mathworks-overlapping-cameras-charuco). With matching saved calibration and the pinned local raw data present, Stage 07 can also run alone in a clean kernel: execute its cells in order from **Overview** through **Result Analysis & Limitations**. It reads upstream artifacts, then writes only its Stage 07 metrics and figures.
 
 Raw and generated data, notebook checkpoints, and the virtual environment are ignored by Git.
