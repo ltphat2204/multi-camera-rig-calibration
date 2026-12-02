@@ -1,6 +1,6 @@
 """Fixed-intrinsic stereo geometry: left (camera 0) to right (camera 1)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -28,6 +28,14 @@ class StereoPair:
 class PairedObservations:
     included: tuple[StereoPair, ...]
     excluded: dict[str, str]
+
+
+def matched_stereo_pairs(board, views, source, destination, *, split="fit"):
+    """Match canonical views by capture ID and remap physical cameras to local (0, 1)."""
+    ids = np.arange(board.columns * board.rows)
+    return [StereoPair(cid, split, replace(views[source][cid], camera_id=0),
+                       replace(views[destination][cid], camera_id=1), ids, ids)
+            for cid in sorted(views[source].keys() & views[destination].keys())]
 
 
 def _image_size(size):

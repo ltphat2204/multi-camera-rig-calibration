@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 import pytest
 
-from rig_calibration.stage06_real import CAMERAS, _detect_views, run_mathworks_rig
+from rig_calibration.mathworks_charuco import CAMERAS, _detect_views, run_mathworks_rig
 
 
 def test_reject_unverified_archive(tmp_path):

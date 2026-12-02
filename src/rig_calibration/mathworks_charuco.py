@@ -1,24 +1,20 @@
-"""Stage 06 Experiment F: three cameras from the licensed MathWorks ChArUco archive."""
+"""Load and calibrate a three-camera subset of the MathWorks ChArUco dataset."""
 
 from dataclasses import asdict
 from hashlib import file_digest
 from itertools import combinations
-import json
 from pathlib import Path
 from zipfile import ZipFile
 
 import cv2
 import numpy as np
-import pandas as pd
 
 from .camera_model import create_checkerboard_points
 from .dataset import PROJECT_ROOT
+from .evaluation import evaluate_cross_camera, evaluate_epipolar_rectification
 from .intrinsic import BoardGeometry, CalibrationView, calibrate_intrinsics, evaluate_intrinsics
-from .rig import (TRANSFORM_CONVENTION, CameraGraph, build_rig, compose_path, cycle_error)
-from .stage05 import evaluate_cross_camera, evaluate_epipolar_rectification
-from .stage06 import edge_from_stereo, matched_stereo_pairs
-from .stereo import calibrate_stereo, rectify_stereo
-from .visualization import plot_camera_graph, plot_rig_poses
+from .rig import (TRANSFORM_CONVENTION, CameraGraph, RigEdge, build_rig, compose_path, cycle_error)
+from .stereo import calibrate_stereo, matched_stereo_pairs, rectify_stereo
 
 SOURCE_DOC = "https://www.mathworks.com/help/vision/ref/estimatemulticameraparameters.html"
 ARCHIVE_NAME = "overlapping-cameras-charuco-with-intrinsics.zip"
@@ -109,7 +105,7 @@ def run_mathworks_rig(path=ARCHIVE_PATH):
             raise ValueError(f"edge {source} → {destination}: insufficient shared fit or test captures")
         left, right = intrinsics[source], intrinsics[destination]
         stereo = calibrate_stereo(fit, BOARD, IMAGE_SIZE, left.K, left.D, right.K, right.D)
-        edges.append(edge_from_stereo(source, destination, stereo))
+        edges.append(RigEdge.from_stereo(source, destination, stereo))
         label = f"{source} → {destination}"
         cross, _ = evaluate_cross_camera(test, stereo)
         cross_rows.extend({**row, "edge": label, "split": "test"} for row in cross)
@@ -146,29 +142,3 @@ def run_mathworks_rig(path=ARCHIVE_PATH):
     tables = dict(observations=records, intrinsic_metrics=camera_metrics, cross_camera_reprojection=cross_rows,
                   epipolar_rectification=epipolar_rows)
     return graph, calibration, metadata, tables, license_text
-
-
-def mathworks_figures(graph, calibration):
-    rig = calibration["rig"]
-    return dict(camera_graph=plot_camera_graph(graph, {"Selected rig": rig["selected_edges"]},
-                                               paths={"Direct 0 → 2": (0, 2), "Via 0 → 1 → 2": (0, 1, 2)}),
-                rig_3d_visualization=plot_rig_poses({"Estimated": rig["T_camera_from_rig"]},
-                                                    {i: c["K"] for i, c in calibration["intrinsics"].items()},
-                                                    IMAGE_SIZE, "m", depth=0.025))
-
-
-def save_mathworks_outputs(calibration, metadata, tables, license_text, figures, project_root=PROJECT_ROOT):
-    """Keep real-data artifacts separate from both the synthetic run and Stage 05."""
-    paths = {kind: Path(project_root) / "outputs" / kind / "stage06" / "mathworks_charuco"
-             for kind in ("calibration", "metrics", "figures")}
-    for path in paths.values():
-        path.mkdir(parents=True, exist_ok=True)
-    for name, payload in (("rig_calibration", calibration), ("metadata", metadata)):
-        (paths["calibration"] / f"{name}.json").write_text(
-            json.dumps(payload, default=np.ndarray.tolist, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    (paths["calibration"] / "LICENSE").write_text(license_text, encoding="utf-8")
-    for name, rows in tables.items():
-        pd.DataFrame(rows).to_csv(paths["metrics"] / f"{name}.csv", index=False)
-    for name, figure in figures.items():
-        figure.savefig(paths["figures"] / f"{name}.png", dpi=140)
-    return paths

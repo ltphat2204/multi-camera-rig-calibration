@@ -488,3 +488,37 @@ def plot_rig_errors(rows, label, unit, title) -> Figure:
         axes[0].text(0.5, 0.5, "No measurements", transform=axes[0].transAxes, ha="center")
     fig.suptitle(title)
     return fig
+
+
+def plot_synthetic_rig_experiment(result):
+    """Build the rig experiment figures from computed poses and errors."""
+    metadata, metrics = result["metadata"], result["metrics"]
+    ideal, perturbed = (result["rigs"][condition] for condition in ("ideal", "perturbed"))
+    unit = metadata["length_unit"]
+    plot_args = metadata["K"], metadata["image_size"], unit
+    return {
+        "camera_graph": plot_camera_graph(result["graphs"]["ideal"],
+                                          {"Star": ideal["star"].selected_edges,
+                                           "Quality-ranked tree": ideal["tree"].selected_edges},
+                                          paths=result["paths"]),
+        "rig_3d_visualization": plot_rig_poses({"Ideal star": ideal["star"].T_camera_from_rig,
+                                               "Ideal tree": ideal["tree"].T_camera_from_rig}, *plot_args),
+        "ground_truth_vs_estimated": plot_rig_poses({"Ground truth": result["truth"],
+                                                    "Perturbed star": perturbed["star"].T_camera_from_rig,
+                                                    "Perturbed tree": perturbed["tree"].T_camera_from_rig}, *plot_args),
+        "edge_errors": plot_rig_errors(metrics["pairwise_edge_errors"], "edge", unit, "Pairwise error vs truth"),
+        "cycle_consistency": plot_rig_errors(metrics["cycle_consistency"], "path", unit,
+                                             "Independent cycle residual (direct inverse × tree path)"),
+        "path_error_accumulation": plot_rig_errors(metrics["path_comparison"], "path", unit,
+                                                   "One vs two measured links: error vs truth"),
+    }
+
+
+def plot_mathworks_rig_experiment(graph, calibration, image_size):
+    """Plot the selected real rig and the paths used for the cycle check."""
+    rig, cycle = calibration["rig"], calibration["cycle"]
+    paths = {"Direct 0 → 2": cycle["direct_path"], "Via 0 → 1 → 2": cycle["alternate_path"]}
+    K = {camera: intrinsics["K"] for camera, intrinsics in calibration["intrinsics"].items()}
+    return dict(camera_graph=plot_camera_graph(graph, {"Selected rig": rig["selected_edges"]}, paths=paths),
+                rig_3d_visualization=plot_rig_poses({"Estimated": rig["T_camera_from_rig"]}, K, image_size,
+                                                    calibration["length_unit"], depth=0.025))
