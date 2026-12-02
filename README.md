@@ -6,13 +6,13 @@ This project investigates the spatial calibration and temporal synchronization o
 
 Given observations of a calibration target, the objective is to estimate the intrinsic parameters and lens distortion of individual cameras, determine their relative extrinsic transformations, represent the cameras within a common rig coordinate system, and validate the estimated parameters on independent observations.
 
-The initial baseline uses two real cameras from the OpenCV stereo dataset. Multi-camera transformation composition will subsequently be validated using three simulated cameras, with extensions to real multi-camera datasets when suitable data is available.
+The initial baseline uses two real cameras from the OpenCV stereo dataset. Stage 06 validates multi-camera transformation composition on three synthetic cameras and evaluates a separate three-camera MathWorks ChArUco subset.
 
 Temporal synchronization and joint bundle adjustment are advanced extensions rather than requirements for the initial stereo baseline.
 
 ## Pipeline Status
 
-Stages 00–05 are complete. Stages 06–10 are planned.
+Stages 00–06 are complete. Stages 07–10 are planned.
 
 | Stage | Description |
 |---|---|
@@ -30,7 +30,9 @@ Stages 00–05 are complete. Stages 06–10 are planned.
 
 The two-camera baseline now includes fixed-intrinsic stereo calibration and rectification.
 
-## Dataset
+## Datasets
+
+### OpenCV stereo samples (Stages 00–05)
 
 Use the [pinned OpenCV 4.12.0 sample directory](https://github.com/opencv/opencv/tree/49486f61fb25722cbcf586b7f4320921d46fb38e/samples/data) and its [stereo image list](https://github.com/opencv/opencv/blob/49486f61fb25722cbcf586b7f4320921d46fb38e/samples/data/stereo_calib.xml). If the dataset is absent, place the listed `leftNN.jpg` and `rightNN.jpg` files in `data/raw/opencv_stereo/left/` and `data/raw/opencv_stereo/right/`, respectively. The list contains IDs 01–09 and 11–14. The local baseline matched the upstream Git blobs and validated as 13 stereo pairs of 640 × 480 images. The numeric suffix identifies each capture.
 
@@ -43,6 +45,22 @@ Running Stage 00 generates these local artifacts under `data/processed/opencv_st
 - `metadata.json` records provenance, inventory, validation findings, conventions, and limitations.
 
 Stage 02 adds `stage02_observations.npz` with valid checkerboard correspondences and `stage02_observations.json` with detector settings and provenance. Stage 03 reads the saved classic-detector observations.
+
+### MathWorks Overlapping Cameras (ChArUco)
+
+Stage 06 Experiment F uses `Cam001`–`Cam003` from the [official MathWorks example](https://www.mathworks.com/help/vision/ref/estimatemulticameraparameters.html). The archive includes an MIT `LICENSE` (© 2021 Francois Rameau) and 20 indexed captures per camera. The selected images are 1280 × 720 and are paired by the publisher’s image index; no hardware timestamps are supplied.
+
+The target is a 5 × 5 ChArUco board with 91.5 mm squares, 68 mm markers, and `DICT_6X6_1000` marker IDs 144–155. Captures `Image001`–`Image016` are for fitting, `Image017`–`Image018` for model selection, and `Image019`–`Image020` for held-out checks. Intrinsics are refit from the fit images; neither the vendor MATLAB intrinsics nor the OpenCV stereo sample intrinsics are used.
+
+To run Experiment F, download the ~52 MB archive from the repository root and leave it zipped:
+
+```bash
+mkdir -p data/raw/mathworks_charuco
+curl -fL https://www.mathworks.com/supportfiles/vision/data/overlapping-cameras-charuco-with-intrinsics.zip \
+  -o data/raw/mathworks_charuco/overlapping-cameras-charuco-with-intrinsics.zip
+```
+
+The loader verifies the pinned SHA-256 and bundled license. The notebook never downloads the archive automatically and skips Experiment F if it is absent. Real-data artifacts are written separately under `outputs/{calibration,metrics,figures}/stage06/mathworks_charuco/`.
 
 ## Intrinsic Calibration Baseline
 
@@ -165,5 +183,7 @@ uv run jupyter lab
 ```
 
 Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–05 in order. If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
+
+Stage 06 can run in a clean kernel without running earlier stages. The synthetic experiment needs no downloads; to run Experiment F, first prepare the [MathWorks archive](#mathworks-overlapping-cameras-charuco).
 
 Raw and generated data, notebook checkpoints, and the virtual environment are ignored by Git.

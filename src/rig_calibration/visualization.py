@@ -1,4 +1,4 @@
-"""Stateless checkerboard overlays and experiment figures."""
+"""Stateless calibration overlays and experiment figures."""
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
@@ -9,6 +9,7 @@ from matplotlib.figure import Figure
 from numpy.typing import NDArray
 
 from .board_detection import Detection, Pattern, Points, StereoObservation
+from .rig import invert_transform
 
 if TYPE_CHECKING:
     from .intrinsic import IntrinsicCalibration, PoseEvaluation
@@ -403,4 +404,87 @@ def plot_rectified_correspondences(rectified: tuple[Image, Image], points, axis:
     hist.axvline(0, color="0.3", linestyle="--", linewidth=1)
     component = "y" if orthogonal else "x"
     hist.set(xlabel=f"{component}₁ − {component}₀ (px)", ylabel="Points", title="Orthogonal residuals")
+    return fig
+
+
+def plot_rig_poses(pose_sets, intrinsics, image_size, unit, *, depth=0.05) -> Figure:
+    """Plot named sets of T_camera_from_rig, using their inverses for drawing."""
+    width, height = image_size
+    pixels = np.array([[0, 0, 1], [width - 1, 0, 1], [width - 1, height - 1, 1],
+                       [0, height - 1, 1]])
+    fig = plt.figure(figsize=(8, 5), layout="constrained")
+    ax = fig.add_subplot(projection="3d")
+    for series, (label, poses) in enumerate(pose_sets.items()):
+        style = ("-", "--", ":", "-.")[series % 4]
+        ax.plot([], [], [], style, color="0.25", label=label)
+        for camera, T in sorted(poses.items()):
+            pose = invert_transform(T)
+            center, rotation = pose[:3, 3], pose[:3, :3]
+            color = f"C{camera % 10}"
+            rays = np.linalg.solve(intrinsics[camera], pixels.T).T
+            corners = (depth * rays / rays[:, 2:]) @ rotation.T + center
+            ax.scatter(*center, color=color, marker=("o", "x", "+", "s")[series % 4])
+            ax.plot(*corners[[0, 1, 2, 3, 0]].T, style, color=color)
+            for corner in corners:
+                ax.plot(*np.stack((center, corner)).T, style, color=color, alpha=0.7)
+            for vector, axis_color in zip(rotation.T, ("tab:red", "tab:green", "tab:blue")):
+                ax.plot(*np.stack((center, center + 0.6 * depth * vector)).T, style, color=axis_color)
+            if series == 0:
+                ax.text(*center, f"  Camera {camera}", color=color)
+    ax.set(xlabel=f"X right ({unit})", ylabel=f"Y down ({unit})", zlabel=f"Z forward ({unit})",
+           aspect="equal", title="Camera centers, frustums and axes (x red, y green, z blue)")
+    ax.legend()
+    return fig
+
+
+def plot_camera_graph(graph, topologies, *, paths=None) -> Figure:
+    """Show the observation graph with selected edges or named directed paths highlighted."""
+    panels = list(topologies.items()) + list((paths or {}).items())
+    fig, axes = plt.subplots(1, len(panels), figsize=(4 * len(panels), 3.4),
+                             squeeze=False, layout="constrained")
+    angles = np.pi / 2 + np.arange(len(graph.camera_ids)) * 2 * np.pi / len(graph.camera_ids)
+    xy = dict(zip(graph.camera_ids, np.column_stack((np.cos(angles), np.sin(angles)))))
+    for ax, (label, selection) in zip(axes.flat, panels):
+        for (i, j), edge in graph.edges.items():
+            a, b = xy[i], xy[j]
+            selected = label in topologies and (i, j) in selection
+            ax.plot(*np.stack((a, b)).T, "-" if selected else "--",
+                    color="C0" if selected else "0.7", lw=2)
+            midpoint = 0.54 * (a + b)
+            ax.text(*midpoint, str(edge.observation_count), ha="center", va="center",
+                    bbox={"facecolor": "white", "edgecolor": "none", "pad": 1})
+        if paths and label in paths:
+            for i, j in zip(selection, selection[1:]):
+                a, b = xy[i], xy[j]
+                ax.annotate("", xy=b, xytext=a, arrowprops={"arrowstyle": "->", "color": "C1",
+                                                            "lw": 2, "shrinkA": 14, "shrinkB": 14})
+        for camera, point in xy.items():
+            ax.annotate(f"C{camera}", point, ha="center", va="center", color="white",
+                        bbox={"boxstyle": "circle", "facecolor": f"C{camera % 10}", "edgecolor": "none"})
+        ax.set(xlim=(-1.2, 1.2), ylim=(-1.2, 1.2), aspect="equal", title=label)
+        ax.set_axis_off()
+    fig.suptitle("Camera observation graph · labels show paired captures")
+    return fig
+
+
+def plot_rig_errors(rows, label, unit, title) -> Figure:
+    """Compare experiment groups without combining angle and translation units."""
+    fig, axes = plt.subplots(2, 1, figsize=(8, 5), sharex=True, layout="constrained")
+    rows = tuple(rows)
+    labels = list(dict.fromkeys(row[label] for row in rows))
+    groups = list(dict.fromkeys(row["condition"] for row in rows))
+    width = 0.8 / max(1, len(groups))
+    for ax, metric, ylabel in zip(axes, ("rotation_deg", "translation"),
+                                  ("Rotation error (deg)", f"Translation error ({unit})")):
+        for i, condition in enumerate(groups):
+            values = {row[label]: row[metric] for row in rows if row["condition"] == condition}
+            ax.bar(np.arange(len(labels)) + (i - (len(groups) - 1) / 2) * width,
+                   [values.get(key, np.nan) for key in labels], width=width, label=condition)
+        ax.set(ylabel=ylabel)
+    axes[-1].set_xticks(np.arange(len(labels)), labels)
+    if groups:
+        axes[0].legend()
+    else:
+        axes[0].text(0.5, 0.5, "No measurements", transform=axes[0].transAxes, ha="center")
+    fig.suptitle(title)
     return fig
