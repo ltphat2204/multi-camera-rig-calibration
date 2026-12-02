@@ -33,5 +33,6 @@ secrets.*
 
 # Operating system files
 .DS_Store
+__MACOSX/
 Thumbs.db
 Desktop.ini

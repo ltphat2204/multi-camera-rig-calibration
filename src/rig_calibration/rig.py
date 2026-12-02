@@ -5,7 +5,8 @@ from types import MappingProxyType
 
 import numpy as np
 
-from .stereo import homogeneous_transform, invert_transform as _invert_rt, validate_rotation
+from .stereo import (homogeneous_transform, invert_transform as _invert_rt,
+                     rotation_distance_rad, validate_rotation)
 
 TRANSFORM_CONVENTION = "T_b_from_a maps frame a into frame b; column vectors; OpenCV x right, y down, z forward"
 
@@ -49,9 +50,12 @@ class TransformError:
 
 
 def compare_transforms(estimate, reference):
-    """Compare transforms with the same source and destination, in caller length units."""
+    """Compare same-direction transforms using inverse(reference) @ estimate.
+
+    Translation errors remain in caller length units.
+    """
     residual = compose_transforms(invert_transform(reference), estimate)
-    radians = float(np.arccos(np.clip((np.trace(residual[:3, :3]) - 1) / 2, -1, 1)))
+    radians = rotation_distance_rad(residual[:3, :3], np.eye(3))
     return TransformError(residual, radians, float(np.degrees(radians)),
                           float(np.linalg.norm(residual[:3, 3])))
 
@@ -141,6 +145,8 @@ class CameraGraph:
         self.edges = MappingProxyType(pairs)
 
     def reachable(self, reference=0):
+        if type(reference) is not int or reference not in self.camera_ids:
+            raise ValueError("reference must be a known camera ID")
         return tuple(sorted(_paths(reference, _neighbors(self.camera_ids, self.edges.values()))))
 
     def components(self):
