@@ -1,0 +1,16 @@
+# Stage 08 uses the frozen OpenCV checkerboard baseline; paths are repository-relative.
+dataset_adapter: opencv_stereo
+baseline_config: configs/opencv_stereo.yaml
+camera_ids: [0, 1]
+camera_model: pinhole
+board_type: checkerboard
+detector: classic
+splits: {fit: fit, validation: validation, test: test}
+export_format: json
+outputs:
+  calibration: outputs/calibration/stage08/calibration.json
+  metrics: outputs/metrics/stage08
+  figures: outputs/figures/stage08
+visualization:
+  frustum_depth: 0.5
+  overlay_test_capture: '07'
