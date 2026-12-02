@@ -12,7 +12,7 @@ Temporal synchronization and joint bundle adjustment are advanced extensions rat
 
 ## Pipeline Status
 
-Stages 00–07 have been run locally. Stages 08–10 are planned; Stage 07 is exploratory validation, not application-level acceptance.
+Stages 00–07 have been run locally. Stage 08 packages the supported two-camera baseline; Stages 09–10 remain planned extensions. Stage 07 is exploratory validation, not application-level acceptance.
 
 | Stage | Description |
 |---|---|
@@ -117,12 +117,42 @@ Stage 05 writes local artifacts:
 
 OpenCV test captures 07/08 give disjoint-corner RMS 0.242/0.234 px (cameras 0/1) and cross-camera RMS 0.387/0.404 px (both directions). MathWorks test uses Image019/020; its fit-reference poses were not saved by Stage 06, so those fit scores refit board pose with fixed K,D. Stage 06 did not persist MathWorks rectification; Stage 07 derives pairwise rectification from its fixed K,D and global rig poses without recalibration, saves the matrices under `outputs/metrics/stage07/mathworks_derived_rectification.json`, and measures held-out vertical residuals (test RMS 0.083/0.338/0.308 px for pairs 0–1/0–2/1–2). Validation was used to select earlier models; only the two reserved test captures per dataset are independent of that selection. Neither dataset demonstrates temporal synchronization, metric accuracy on real hardware, or drift. The notebook retains a one-pixel native-resolution **provisional diagnostic reference**, not a universal calibration threshold or application acceptance test. No deployment conclusion follows from its status.
 
+## Reproduce and Export the Stage 08 Baseline
+
+Stage 08 supports **only the OpenCV two-camera checkerboard baseline**: camera 0 (left) defines the rig frame, camera 1 (right) is related by `P1 = R10 @ P0 + t10`. It consumes the frozen capture split and certified classic-detector correspondences, uses the Stage 04 selected original-image intrinsics and distortion as fixed inputs, and refits stereo extrinsics on **fit** captures with `CALIB_FIX_INTRINSIC`. Reserved test images are re-detected for a cross-camera reprojection check; they do not participate in calibration. It does not calibrate the MathWorks ChArUco data, estimate synchronization, or claim metric scale. The OpenCV board square size is unknown; translations and the baseline are in **checkerboard square units**, not millimeters or meters. Stage 08 results are exploratory, not deployment acceptance criteria.
+
+From the repository root, install the pinned environment (`uv sync`), obtain the [pinned OpenCV stereo samples](#opencv-stereo-samples-stages-0007), and run Stages 00–04 in order in `notebooks/research.ipynb` to prepare the manifest/splits, certified observations, and selected intrinsics. Keep `data/processed/opencv_stereo/` and `outputs/calibration/stage04/` intact. The raw sample images remain local and are not bundled or downloaded by the pipeline. Review the [upstream OpenCV license](https://github.com/opencv/opencv/blob/49486f61fb25722cbcf586b7f4320921d46fb38e/LICENSE) before redistributing images; the optional MathWorks archive carries its own bundled MIT license and is **not** a Stage 08 input.
+
+`configs/stage08.yaml` selects `dataset_adapter: opencv_stereo`, `baseline_config: configs/opencv_stereo.yaml`, camera IDs `[0, 1]`, pinhole/classic checkerboard processing, split names, JSON export, and separate Stage 08 calibration, metrics, and figure paths. Run the same pipeline from the CLI or the notebook (in a fresh project kernel):
+
+```bash
+uv run python scripts/calibrate.py --config configs/stage08.yaml
+```
+
+```python
+from rig_calibration.pipeline import run_pipeline
+summary = run_pipeline("configs/stage08.yaml")
+```
+
+The portable export is `outputs/calibration/stage08/calibration.json`; diagnostic tables and plots live under `outputs/metrics/stage08/` and `outputs/figures/stage08/`. Stage 08 must not overwrite Stage 04/05/07 research artifacts. The versioned JSON includes `schema_version`, `camera_ids`, `reference_camera`, per-camera `camera_id`, `camera_model: pinhole`, `K` (3×3), `D` (five coefficients in exact `[k1, k2, p1, p2, k3]` order), `image_size` (`[width, height]`), `distortion_model`, `R_camera_from_rig` (3×3), `t_camera_from_rig` (3-vector), `T_camera_from_rig` (4×4), and raw-pixel coordinate convention, plus the top-level `T_camera_from_rig`, `transform_convention`, `length_unit`, selected graph edges and paths, and metadata (dataset revision, frozen splits, fit IDs, detector, software and evaluation provenance). Four-by-four `T_camera_from_rig` matrices act on homogeneous column vectors: `P_camera = T_camera_from_rig @ P_rig` and `P_camera = T_camera_from_rig @ T_rig_from_board @ P_board`. Camera axes are OpenCV right/down/forward, camera 0 is the rig origin (identity), and camera center in rig coordinates is `-R.T @ t`, **not** `t`. The checkerboard inner corners are row-major `(column*s, row*s, 0)` with `s=1` square unit; pixel `(0,0)` is the upper-left pixel center, `u` right and `v` down. To independently load and validate the export, including SO(3), finite values and split provenance, use:
+
+```python
+from rig_calibration.calibration_artifact import load_calibration_artifact
+cal = load_calibration_artifact("outputs/calibration/stage08/calibration.json")
+K, D = cal.cameras[1].K, cal.cameras[1].D
+T_1_from_0 = cal.transform(0, 1)
+# cal.project(points_in_rig_frame, source=0, destination=1) returns raw pixels
+```
+
+Projection uses the original-image K/D; do not reuse them for resized or cropped images without updating the model. `outputs/metrics/stage08/` includes `pipeline_summary.json`, `export_validation.json`, `transformation_roundtrip.csv`, `projection_roundtrip.csv`, and `reprojection_comparison.csv`; `outputs/figures/stage08/` contains rig geometry and before/after export reprojection overlays. The round-trip compares transforms and held-out pixel predictions before versus after serialization; it is a software consistency check, **not** an independent validation of camera accuracy. The JSON stores calibration parameters, **not** training or test images. Inspect held-out diagnostics and limitations before using it with other captures or cameras.
+
 ## Project Structure
 
 ```text
 multi-camera-rig-calibration/
 ├── configs/
 │   ├── opencv_stereo.yaml
+│   ├── stage08.yaml
 │   └── synthetic_rig.yaml
 ├── data/                         # Local datasets (not tracked)
 │   ├── raw/opencv_stereo/
@@ -145,6 +175,8 @@ multi-camera-rig-calibration/
 │   ├── distortion.py
 │   ├── intrinsic.py
 │   ├── calibration_io.py
+│   ├── pipeline.py              # Stage 08 orchestration
+│   ├── calibration_artifact.py  # Portable calibration export and loader
 │   ├── evaluation.py
 │   ├── mathworks_charuco.py
 │   ├── rig.py
@@ -152,6 +184,8 @@ multi-camera-rig-calibration/
 │   ├── stereo_dataset.py
 │   ├── synthetic_rig.py
 │   └── visualization.py
+├── scripts/
+│   └── calibrate.py             # Stage 08 CLI
 ├── tests/
 │   ├── test_board_detection.py
 │   ├── test_camera_model.py
@@ -196,7 +230,7 @@ Launch JupyterLab with the project environment:
 uv run jupyter lab
 ```
 
-Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–07 in order (the MathWorks Stage 06/07 extension requires its separate pinned archive). If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
+Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–08 in order (the MathWorks Stage 06/07 extension requires its separate pinned archive). If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
 
 Stage 06 can run in a clean kernel without running earlier stages. The synthetic experiment needs no downloads; to run Experiment F, first prepare the [MathWorks archive](#mathworks-overlapping-cameras-charuco). With matching saved calibration and the pinned local raw data present, Stage 07 can also run alone in a clean kernel: execute its cells in order from **Overview** through **Result Analysis & Limitations**. It reads upstream artifacts, then writes only its Stage 07 metrics and figures.
 
