@@ -83,3 +83,26 @@ lens_distortion:
     maps: calibration/stage04/maps
     metrics: metrics/stage04
     figures: figures/stage04
+
+stereo_calibration:
+  camera_order: [left, right]  # Inherits IDs 0 and 1 from dataset.camera_ids.
+  selected_intrinsics:  # Relative to output_dir; original-image K and D only.
+    left: calibration/stage04/left/intrinsics.json
+    right: calibration/stage04/right/intrinsics.json
+  fit_split: fit
+  validation_split: validation
+  test_split: test  # Reserved; not evaluated by Stage 05.
+  flags: CALIB_FIX_INTRINSIC
+  termination: [100, 1.0e-12]
+  pnp_method: ITERATIVE  # Also supports IPPE (planar, both candidates checked).
+  max_pnp_rms_px: 2.0
+  rectification:
+    alpha: 0.0
+    zero_disparity: true
+    output_size: null  # Inherit original (width, height).
+    map_representation: float32
+    interpolation: linear
+  outputs:  # Relative to output_dir.
+    calibration: calibration/stage05
+    metrics: metrics/stage05
+    figures: figures/stage05

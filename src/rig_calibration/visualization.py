@@ -226,3 +226,181 @@ def plot_calibration_model_comparison(fits: dict, validations: dict) -> Figure:
     ax.set(xticks=positions, xticklabels=list(fits), ylabel="Reprojection RMS (px)")
     ax.legend()
     return fig
+
+
+def plot_stereo_geometry(K0, K1, image_size: tuple[int, int], R10, t10, unit: str) -> Figure:
+    """Draw both camera frames in camera 0 coordinates, using X1 = R10 @ X0 + t10."""
+    width, height = image_size
+    R01 = np.asarray(R10).T
+    center0 = np.zeros(3)
+    center1 = -R01 @ np.asarray(t10).reshape(3)
+    baseline = np.linalg.norm(center1)
+    depth = 0.3 * baseline if baseline > 0 else 1.0
+    pixels = np.array([[0, 0, 1], [width - 1, 0, 1], [width - 1, height - 1, 1],
+                       [0, height - 1, 1]])
+    fig = plt.figure(layout="constrained")
+    ax = fig.add_subplot(projection="3d")
+    ax.plot(*np.stack((center0, center1)).T, "k--", label=f"Baseline: {baseline:.3g} {unit}")
+    for index, (K, center, rotation) in enumerate(((K0, center0, np.eye(3)),
+                                                    (K1, center1, R01))):
+        rays = np.linalg.solve(K, pixels.T).T
+        corners = (depth * rays / rays[:, 2:]) @ rotation.T + center
+        color = f"C{index}"
+        ax.plot(*corners[[0, 1, 2, 3, 0]].T, color=color, label=f"Camera {index}")
+        for corner in corners:
+            ax.plot(*np.stack((center, corner)).T, color=color, alpha=0.6)
+        for vector, name, axis_color in zip(rotation.T, "xyz", ("tab:red", "tab:green", "tab:blue")):
+            tip = center + 0.6 * depth * vector
+            ax.plot(*np.stack((center, tip)).T, color=axis_color, linewidth=2)
+            ax.text(*tip, f"{name}{index}", color=axis_color)
+    ax.set(xlabel=f"X right ({unit})", ylabel=f"Y down ({unit})", zlabel=f"Z forward ({unit})",
+           aspect="equal", title="Stereo geometry in camera 0 coordinates")
+    ax.legend()
+    return fig
+
+
+def plot_relative_pose_stability(rows: Iterable[dict], unit: str) -> Figure:
+    """Compare valid per-capture poses with robust centers and the stereo fit."""
+    rows = list(rows)
+    positions = np.arange(len(rows))
+    valid = np.array([bool(row["valid"]) for row in rows], dtype=bool)
+    fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True, layout="constrained")
+    metrics = (
+        ("Rotation difference (deg)", "rotation_from_medoid_deg", "Medoid", "rotation_from_stereo_deg"),
+        (f"Translation difference ({unit})", "translation_from_median", "Median", "translation_from_stereo"),
+    )
+    valid_rows = [row for row, ok in zip(rows, valid) if ok]
+    valid_positions = positions[valid]
+    for ax, (ylabel, reference, label, stereo_field) in zip(axes, metrics):
+        for index, (field, name) in enumerate(((reference, label), (stereo_field, "Stereo fit"))):
+            values = np.asarray([row.get(field) for row in valid_rows], dtype=float)
+            finite = np.isfinite(values)
+            if finite.any():
+                ax.scatter(valid_positions[finite], values[finite], color=f"C{index}", label=name)
+        if (~valid).any():
+            ax.scatter(positions[~valid], np.full((~valid).sum(), 0.05), marker="x", color="0.45",
+                       transform=ax.get_xaxis_transform(), label="Invalid pose")
+        ax.set_ylabel(ylabel)
+        if ax.get_legend_handles_labels()[0]:
+            ax.legend()
+    axes[-1].set(xlabel="Capture ID", xticks=positions,
+                 xticklabels=[row["capture_id"] for row in rows])
+    axes[-1].tick_params(axis="x", labelrotation=25)
+    return fig
+
+
+def _finite_point_pairs(points):
+    xy0, xy1 = (np.asarray(xy, dtype=float).reshape(-1, 2) for xy in points)
+    if xy0.shape != xy1.shape:
+        raise ValueError("Point arrays must contain the same number of correspondences")
+    finite = np.isfinite(xy0).all(axis=1) & np.isfinite(xy1).all(axis=1)
+    return xy0[finite], xy1[finite]
+
+
+def _clip_epiline(line, width: int, height: int):
+    """Intersect ax + by + c = 0 with the image rectangle without assuming a slope."""
+    if not np.isfinite(line).all():
+        return None
+    a, b, c = map(float, line)
+    xmax, ymax = width - 1, height - 1
+    candidates = []
+    if b != 0:
+        candidates.extend((x, -(a * x + c) / b) for x in (0, xmax))
+    if a != 0:
+        candidates.extend((-(b * y + c) / a, y) for y in (0, ymax))
+    hits = [(x, y) for x, y in candidates
+            if -1e-8 <= x <= xmax + 1e-8 and -1e-8 <= y <= ymax + 1e-8]
+    if len(hits) >= 2:
+        # Sort along the line's dominant direction so duplicates at corners are harmless.
+        hits.sort(key=lambda xy: xy[int(abs(a) >= abs(b))])
+        if hits[0] != hits[-1]:
+            return np.clip([hits[0], hits[-1]], (0, 0), (xmax, ymax))
+    return None
+
+
+def plot_epipolar_geometry(images: tuple[Image, Image], points, F) -> Figure:
+    """Overlay matched ideal pixels and their clipped epilines for x1.T @ F @ x0 = 0."""
+    from matplotlib.collections import LineCollection
+
+    xy0, xy1 = _finite_point_pairs(points)
+    p0, p1 = (np.column_stack((xy, np.ones(len(xy)))) for xy in (xy0, xy1))
+    F = np.asarray(F)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5), layout="constrained")
+    colors = plt.get_cmap("tab20")(np.arange(len(xy0)) % 20)
+    epilines = (p1 @ F, p0 @ F.T)
+    for index, (ax, image, xy, lines) in enumerate(zip(axes, images, (xy0, xy1), epilines, strict=True)):
+        ax.imshow(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        height, width = image.shape[:2]
+        segments, line_colors = [], []
+        for line, color in zip(lines, colors):
+            segment = _clip_epiline(line, width, height)
+            if segment is not None:
+                segments.append(segment)
+                line_colors.append(color)
+        if segments:
+            ax.add_collection(LineCollection(segments, colors=line_colors, linewidths=0.85, alpha=0.7),
+                              autolim=False)
+        ax.scatter(*xy.T, s=15, color=colors, edgecolors="black", linewidths=0.35)
+        ax.set(xlim=(-0.5, width - 0.5), ylim=(height - 0.5, -0.5), title=f"Camera {index} · Ideal pixels")
+        ax.set_axis_off()
+    return fig
+
+
+def _orthogonal_dimension(axis: str) -> int:
+    if axis not in ("horizontal", "vertical"):
+        raise ValueError("axis must be 'horizontal' or 'vertical'")
+    return 1 if axis == "horizontal" else 0
+
+
+def plot_rectification_comparison(images: tuple[Image, Image], rectified: tuple[Image, Image],
+                                  axis: str) -> Figure:
+    """Show before/after stereo pairs with shared row or column guides within each pair."""
+    orthogonal = _orthogonal_dimension(axis)
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), layout="constrained")
+    pairs = axes if axis == "horizontal" else axes.T
+    for panels, pair, label in zip(pairs, (images, rectified), ("Before", "Rectified")):
+        size = min(image.shape[1 - orthogonal] for image in pair)
+        guides = (size - 1) * np.arange(1, 8) / 8
+        for index, (ax, image) in enumerate(zip(panels, pair, strict=True)):
+            ax.imshow(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+            draw_guide = ax.axhline if orthogonal else ax.axvline
+            for guide_index, guide in enumerate(guides):
+                draw_guide(guide, color=f"C{guide_index}", linewidth=1, alpha=0.85)
+            ax.set_title(f"{label} · Camera {index}")
+            ax.set_axis_off()
+    return fig
+
+
+def plot_rectified_correspondences(rectified: tuple[Image, Image], points, axis: str) -> Figure:
+    """Connect matched rectified pixels and histogram signed camera 1 minus camera 0 residuals."""
+    from matplotlib.collections import LineCollection
+
+    orthogonal = _orthogonal_dimension(axis)
+    xy0, xy1 = _finite_point_pairs(points)
+    residuals = xy1[:, orthogonal] - xy0[:, orthogonal]
+    height0, width0 = rectified[0].shape[:2]
+    offset = (width0, 0) if axis == "horizontal" else (0, height0)
+    fig, (ax, hist) = plt.subplots(1, 2, figsize=(12, 5), width_ratios=(2, 1), layout="constrained")
+    for image, (dx, dy) in zip(rectified, ((0, 0), offset), strict=True):
+        height, width = image.shape[:2]
+        ax.imshow(cv2.cvtColor(image, cv2.COLOR_BGR2RGB),
+                  extent=(dx - 0.5, dx + width - 0.5, dy + height - 0.5, dy - 0.5))
+    height1, width1 = rectified[1].shape[:2]
+    shifted = xy1 + offset
+    if len(xy0):
+        ax.add_collection(LineCollection(np.stack((xy0, shifted), axis=1), colors="cyan",
+                                         linewidths=0.65, alpha=0.55), autolim=False)
+        ax.scatter(*xy0.T, s=10, color="cyan")
+        ax.scatter(*shifted.T, s=10, color="yellow")
+    ax.set(xlim=(-0.5, max(width0, offset[0] + width1) - 0.5),
+           ylim=(max(height0, offset[1] + height1) - 0.5, -0.5),
+           title="Rectified matches · Camera 0 (cyan), Camera 1 (yellow)")
+    ax.set_axis_off()
+    if len(residuals):
+        hist.hist(residuals, bins="auto", color="C0", alpha=0.8)
+    else:
+        hist.text(0.5, 0.5, "No finite correspondences", ha="center", transform=hist.transAxes)
+    hist.axvline(0, color="0.3", linestyle="--", linewidth=1)
+    component = "y" if orthogonal else "x"
+    hist.set(xlabel=f"{component}₁ − {component}₀ (px)", ylabel="Points", title="Orthogonal residuals")
+    return fig

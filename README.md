@@ -12,7 +12,7 @@ Temporal synchronization and joint bundle adjustment are advanced extensions rat
 
 ## Pipeline Status
 
-Stages 00–04 are complete. Stages 05–10 are planned.
+Stages 00–05 are complete. Stages 06–10 are planned.
 
 | Stage | Description |
 |---|---|
@@ -28,7 +28,7 @@ Stages 00–04 are complete. Stages 05–10 are planned.
 | 09 | Temporal Synchronization — Extension |
 | 10 | Joint Bundle Adjustment — Extension |
 
-Single-camera calibration and lens correction are complete. Stage 05 will estimate the stereo extrinsics.
+The two-camera baseline now includes fixed-intrinsic stereo calibration and rectification.
 
 ## Dataset
 
@@ -79,6 +79,20 @@ Stage 04 writes these generated artifacts:
 - `outputs/calibration/stage04/maps/{left,right}/` contains uncropped 640 × 480 monocular maps for alpha 0, 0.5, and 1. Each NPZ records the original K and D, the corrected K, valid ROI, and crop offset. Use the corrected K for pixel points displayed on the corrected image.
 - `outputs/metrics/stage04/` and `outputs/figures/stage04/` hold the model comparison, spatial residuals, alpha comparison, and subset stability results.
 
+## Stereo Extrinsic Calibration
+
+Stage 05 fits a rigid transform with OpenCV `stereoCalibrate` and `CALIB_FIX_INTRINSIC`. It uses the selected Stage 04 original-image K and D and the raw Stage 02 corners, paired by capture ID and certified corner order. With camera 0 on the left and camera 1 on the right, the transform is `P1 = R10 @ P0 + t10`. Independent PnP poses check consistency; they do not replace the stereo fit.
+
+The baseline used 9 fit pairs and 2 held-out validation pairs, with 54 corners per pair and no rejections. The stereo fit RMS was **0.208 px**, and the baseline was **3.324 checkerboard square units**. On validation, horizontal rectification gave a median vertical mismatch of **0.107 px** (P95 **0.430 px**). Estimating the board pose from the left image alone and predicting the right image gave **0.273 px RMS** over 108 corners.
+
+These results do not verify synchronization or physical scale. The two validation captures were held out from the stereo fit but informed Stage 04 model selection. The final test split was not evaluated.
+
+Stage 05 writes local artifacts:
+
+- `outputs/calibration/stage05/`: forward and inverse transforms, E and F, camera and input provenance, rectification matrices and ROIs, and reusable stereo maps.
+- `outputs/metrics/stage05/`: per-view fit errors, PnP consistency, epipolar and rectification residuals, and cross-camera validation scores.
+- `outputs/figures/stage05/`: camera geometry, pose dispersion, epipolar lines, rectification comparisons, and reprojection overlays.
+
 ## Project Structure
 
 ```text
@@ -105,13 +119,16 @@ multi-camera-rig-calibration/
 │   ├── dataset.py
 │   ├── distortion.py
 │   ├── intrinsic.py
+│   ├── stage05.py
+│   ├── stereo.py
 │   └── visualization.py
 ├── tests/
 │   ├── test_board_detection.py
 │   ├── test_camera_model.py
 │   ├── test_dataset.py
 │   ├── test_distortion.py
-│   └── test_intrinsic.py
+│   ├── test_intrinsic.py
+│   └── test_stereo.py
 ├── .gitignore
 ├── pyproject.toml
 ├── README.md
@@ -147,6 +164,6 @@ Launch JupyterLab with the project environment:
 uv run jupyter lab
 ```
 
-Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–04 in order. If the Stage 00 artifacts, Stage 02 observations, and Stage 03 subset calibration JSONs already exist, run the Stage 04 cells from a clean kernel to regenerate the model comparison and maps.
+Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–05 in order. If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
 
 Raw and generated data, notebook checkpoints, and the virtual environment are ignored by Git.
