@@ -287,12 +287,18 @@ def estimate_board_pose(view, K, D, *, method="ITERATIVE", max_rms_px=2.0):
     return BoardPose(R, t, rms, True, valid, None if valid else "PnP RMS exceeds threshold")
 
 
-def rotation_distance_deg(R, reference):
-    """SO(3) geodesic angle, stable for small angles and rotations near pi."""
+def rotation_distance_rad(R, reference):
+    """SO(3) geodesic angle in radians, stable near zero and pi."""
     delta = validate_rotation(R) @ validate_rotation(reference).T
     sine = np.linalg.norm([delta[2, 1] - delta[1, 2], delta[0, 2] - delta[2, 0],
                            delta[1, 0] - delta[0, 1]]) / 2
-    return float(np.degrees(np.arctan2(sine, (np.trace(delta) - 1) / 2)))
+    cosine = np.clip((np.trace(delta) - 1) / 2, -1, 1)
+    return float(np.arctan2(sine, cosine))
+
+
+def rotation_distance_deg(R, reference):
+    """SO(3) geodesic angle in degrees, stable near zero and pi."""
+    return float(np.degrees(rotation_distance_rad(R, reference)))
 
 
 def pnp_relative_poses(pairs, stereo, *, method="ITERATIVE", max_rms_px=2.0):

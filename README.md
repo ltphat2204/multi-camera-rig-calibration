@@ -111,6 +111,26 @@ Stage 05 writes local artifacts:
 - `outputs/metrics/stage05/`: per-view fit errors, PnP consistency, epipolar and rectification residuals, and cross-camera validation scores.
 - `outputs/figures/stage05/`: camera geometry, pose dispersion, epipolar lines, rectification comparisons, and reprojection overlays.
 
+## Multi-Camera Rig Coordinate System
+
+Stage 06 follows the [personal project's Implementation Guide](https://www.notion.so/428a52b2151381a38414cb679d701d9a). Its baseline uses three synthetic cameras with known intrinsics and ground-truth poses, independently fits pairwise transforms, constructs the observation graph, and compares a reference-camera star with a quality-ranked spanning tree. The fixed seed is 42; controlled pixel noise and edge perturbation demonstrate path-error propagation and independent cycle consistency. The linked C1 practical is supplementary reading, not an additional Stage 06 deliverable.
+
+Camera 0 fixes the rig coordinate system. `T_b_from_a` maps column vectors from camera a into camera b; a chained path composes transforms in application order, and reverse traversal uses the inverse. Disconnected components cannot share an inferred global pose. An independently fitted edge closes a cycle against the composed path; edges derived from the same global poses would close algebraically and would not provide an independent check.
+
+Rotation errors use a stable SO(3) `atan2` calculation in radians, with a compatible degree wrapper. Translation errors remain separate in the experiment's length units; degrees and metres are never combined into one score.
+
+| Synthetic condition | Camera-2 star error | Camera-2 tree error | Independent cycle error |
+|---|---|---|---|
+| Ideal | 8.63e-7° / 2.19e-8 m | 3.45e-7° / 8.06e-9 m | 6.14e-7° / 1.43e-8 m |
+| Pixel noise | 0.00612° / 0.0864 mm | 0.01061° / 0.158 mm | 0.00621° / 0.172 mm |
+| Perturbed edge | Unchanged from noisy star | 1.498° / 14.61 mm | 1.498° / 14.69 mm |
+
+The optional MathWorks extension remains separate from synthetic ground truth. It uses 10 complete fit pairs per edge and selects pinhole intrinsics for all three cameras under the fixed validation rule. Aggregate held-out cross-camera RMS is **0.132 / 0.446 / 0.418 px** for edges 0→1 / 0→2 / 1→2; direct-versus-chained closure is **0.00786° / 0.137 mm**. These measure image prediction and internal agreement, not absolute pose accuracy. Only two test captures per edge are available, shared observations can correlate edge errors, and no independent real extrinsic ground truth or verified hardware timestamps are supplied.
+
+Stage 06 writes synthetic artifacts under `outputs/{calibration,metrics,figures}/stage06/` and real artifacts under its `mathworks_charuco/` subdirectories. Outputs include rig and inverse transforms, camera graph, pairwise/global/path/cycle metrics, and graph/3D visualizations. The real extension retains observation records, intrinsic model metrics, held-out cross-camera reprojection, and epipolar/rectification metrics.
+
+The Stage 06 baseline does not require repeated-seed experiments or additional camera-coverage diagnostics. Temporal synchronization, pose graph optimization, joint bundle adjustment, and Stage 07 are not implemented.
+
 ## Project Structure
 
 ```text
@@ -181,7 +201,10 @@ uv sync
 Prepare the raw files as described above. Run the unit tests with the project environment. The tests use temporary images and can run before the OpenCV sample is installed.
 
 ```bash
-uv run pytest
+uv run pytest -q
+
+# Targeted Stage 05–06 checks
+uv run pytest tests/test_rig.py tests/test_stereo.py tests/test_mathworks_charuco.py -v
 ```
 
 Launch JupyterLab with the project environment:
@@ -190,7 +213,7 @@ Launch JupyterLab with the project environment:
 uv run jupyter lab
 ```
 
-Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–05 in order. If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
+Open `notebooks/research.ipynb`, select the project's `.venv` Python kernel, then restart the kernel. On a fresh checkout with the raw images in place, run Stages 00–06 in order. If the Stage 00 manifest and frozen splits, Stage 02 observations, and matching Stage 04 selected intrinsics and selection record already exist, run only the Stage 05 cells in a clean kernel to regenerate the stereo outputs. Stage 05 reports missing prerequisites rather than substituting intrinsics.
 
 Stage 06 can run in a clean kernel without running earlier stages. The synthetic experiment needs no downloads; to run Experiment F, first prepare the [MathWorks archive](#mathworks-overlapping-cameras-charuco).
 
